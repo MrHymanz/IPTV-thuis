@@ -41,6 +41,35 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(all('/new/' in f['url'] for f in favorites))
         self.assertNotIn('url', self.store.favorites()[0])
 
+    def test_blocked_source_survives_refresh_and_cannot_be_remembered(self):
+        self.store.import_playlist(playlist())
+        channel = self.store.catalog()['items'][0]['id']
+        self.store.add_favorite(channel)
+        self.store.remember_source(channel, channel)
+        self.store.block_source(channel)
+        self.store.import_playlist(playlist('new'))
+        self.store.remember_source(channel, channel)
+        favorite = self.store.favorites(playback=True)[0]
+        self.assertFalse(favorite['available'])
+        self.assertEqual(favorite['sources'], [])
+        self.assertEqual(favorite['url'], '')
+        with self.store.connect() as db:
+            self.assertIsNone(db.execute('SELECT * FROM favorite_source').fetchone())
+
+    def test_blocking_alternative_keeps_favorite_and_other_sources(self):
+        text = playlist() + '#EXTINF:-1 tvg-id="one" group-title="Canal",NPO 1 HD\nhttps://example.test/canal/1\n'
+        self.store.import_playlist(text)
+        rows = self.store.catalog()['items']
+        canonical = next(r['id'] for r in rows if r['name'] == 'NPO 1')
+        alternative = next(r['id'] for r in rows if r['name'] == 'NPO 1 HD')
+        self.store.add_favorite(canonical)
+        self.store.remember_source(canonical, alternative)
+        self.store.block_source(alternative)
+        self.store.import_playlist(text)
+        favorite = self.store.favorites(playback=True)[0]
+        self.assertEqual([s['id'] for s in favorite['sources']], [canonical])
+        self.assertTrue(favorite['available'])
+
     def test_missing_favorite_returns_when_channel_returns(self):
         self.store.import_playlist(playlist())
         row = self.store.catalog()['items'][0]

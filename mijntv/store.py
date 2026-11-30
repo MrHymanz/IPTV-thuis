@@ -179,6 +179,7 @@ class Store:
                 CREATE TABLE IF NOT EXISTS remembered_streams (id TEXT PRIMARY KEY, signature TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS favorite_epg (id TEXT PRIMARY KEY, epg_id TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS favorite_source (id TEXT PRIMARY KEY, source_id TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS blocked_sources (source_id TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS favorite_backups (
                     favorite_id TEXT NOT NULL, channel_id TEXT NOT NULL,
                     PRIMARY KEY(favorite_id,channel_id)
@@ -485,6 +486,12 @@ class Store:
         with self.connect(timeout=0) as db:
             db.execute('DELETE FROM favorite_source WHERE id=? AND source_id=?', (favorite_id, source_id))
 
+    def block_source(self, source_id):
+        """Persist exclusions across playlist refreshes and source recovery."""
+        with self.connect() as db:
+            db.execute("INSERT OR IGNORE INTO blocked_sources VALUES (?)", (source_id,))
+            db.execute("DELETE FROM favorite_source WHERE source_id=?", (source_id,))
+
     def remember_source(self, favorite_id, source_id):
         favorite = next((f for f in self.favorites(playback=True) if f['id'] == favorite_id), None)
         source = next((s for s in (favorite or {}).get('sources', []) if s['id'] == source_id), None)
@@ -512,6 +519,7 @@ class Store:
             for row in db.execute('SELECT favorite_id,channel_id FROM favorite_backups ORDER BY rowid'):
                 pins.setdefault(row['favorite_id'], []).append(row['channel_id'])
             remembered = dict(db.execute('SELECT id,source_id FROM favorite_source').fetchall())
+            blocked = {row[0] for row in db.execute('SELECT source_id FROM blocked_sources')}
             from .backup import BackupAccount
             backup = BackupAccount(self)
             from .account_health import usable
@@ -540,7 +548,8 @@ class Store:
                     if source['url'] not in used:
                         used.add(source['url'])
                         sources.append(source)
-                sources=[source for source in sources if usable_accounts.get(source['account'],True)]
+                sources=[source for source in sources if source['id'] not in blocked
+                         and usable_accounts.get(source['account'],True)]
                 saved = remembered.get(item['id'])
                 sources.sort(key=lambda source: (source['account'] != preferred_account, source['id'] != saved))
                 item['available'] = bool(sources)
