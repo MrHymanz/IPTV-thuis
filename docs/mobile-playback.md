@@ -153,3 +153,35 @@ Elke lokale lezer van een gedeelde livefeed heeft maximaal 512 stukken van 64 Ki
 Een definitieve EOF, afspeelfout of verbroken spelerverbinding krijgt minimaal vijf seconden tussen herstelpogingen; onduidelijke vastlopers en zwartbeeld behouden de voorzichtige pauze van zestig seconden. Het totale herstel blijft begrensd tot acht pogingen per tien minuten, met een lagere variantlimiet wanneer geen nieuw account beschikbaar is. Zodra alle bronnen afkoelen, toont de tv een melding en wacht hij op de eerstvolgende beschikbare bron, zonder voortdurend nieuwe verbindingen te openen. Een opname die dezelfde feed gebruikt blijft voorrang houden en wordt niet naar een andere zenderbron verplaatst door kijkherstel.
 
 Een falende bron krijgt in de lopende tv-sessie een afkoelperiode van twee minuten. Bij herhaalde mislukking loopt die op tot maximaal vijftien minuten. Heen en weer zappen wist deze bronstatus niet; verschillende zenders blijven afzonderlijk. Herhaalde foutmeldingen uit dezelfde afspeelpoging verlengen de periode niet. De oude voorkeursbron wordt waar mogelijk verwijderd zonder op een databasevergrendeling te wachten. Na dertig seconden gecontroleerd gezond beeld en geluid wordt een werkende bron opnieuw als voorkeur onthouden en zijn eigen foutstatus opgeheven.
+
+### Primary-account preference and TV quality measurements
+
+Live TV always orders usable primary-account sources before backup-account
+sources. Remembering a healthy backup no longer promotes the backup globally or
+replaces the saved primary variant. Legacy `preferred_account=backup` is ignored.
+After one continuous hour on a backup source, TV validates an available primary
+source for 60 seconds with a separate low-priority decoded-video/audio stream.
+It checks advancing playback, sustained black video and stalls. Validation only
+runs when the primary login is free, and never preempts viewers or recordings.
+Zapping/home/recovery cancels the check; mobile playback can reclaim the tested login immediately. Actual viewing/recording takes priority
+over its disposable feed. TV switches only after validation passes. An unsuccessful
+check leaves backup untouched and schedules another check one hour later; a busy
+account is rechecked without opening a stream after one minute. Normal source
+cooldowns, account health and blocklists apply to primary candidates. Switching
+back still requires a brief player reconnect and cannot guarantee future provider
+availability.
+
+The admin Backupaccount panel shows persistent per-login TV quality totals for
+7/14/30/90 days via authenticated `/api/account-quality`. A separate local
+`account-quality.sqlite` imports diagnostics incrementally, preserves offsets
+across date rotation and retains totals beyond raw-log retention. It counts TV
+watch time, sampled buffering/black-screen duration, detected recovery faults,
+outgoing failovers and startup time, with faults normalized per watching hour.
+Generic player diagnostics are not counted as outages. No extra streams are
+opened for collecting these statistics. Background return-to-primary checks are
+not included in TV watch time. New TV samples include a non-secret login hash so
+quality follows a login when its role changes. The first historical import can
+only map old role-only logs to the currently configured logins, and old shared-feed
+logs can be ambiguous. Sampled durations are estimates, not exact incident lengths.
+Different channels, network paths, use times and unequal exposure can bias account
+comparisons; the UI shows measured hours and avoids naming a winner automatically.

@@ -34,6 +34,14 @@ class FakeProcess:
 
 
 class MobileTests(unittest.TestCase):
+    def test_mobile_takes_primary_from_low_priority_probe(self):
+        source=next(s for s in self.channel['sources'] if s['account']=='primary')
+        probe=self.hub.acquire('primary-check',self.channel,source)
+        selected,key=self.mobile._source(self.channel)
+        self.assertEqual(selected['account'],'primary')
+        self.assertTrue(probe.closed)
+        self.assertNotIn('primary-check',self.hub.slots)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

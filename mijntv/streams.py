@@ -68,9 +68,10 @@ class Feed:
                 return
             if not self.bytes_read:
                 logging.getLogger('mijntv.stream').info(
-                    'stream_first_data channel_id=%s source_id=%s account=%s role_version=2 wait_seconds=%.2f',
+                    'stream_first_data channel_id=%s source_id=%s account=%s role_version=2 wait_seconds=%.2f diagnostic_probe=%s',
                     self.channel['id'], self.source['id'],
-                    self.source.get('account', 'primary'), time.monotonic()-self.created_at)
+                    self.source.get('account', 'primary'), time.monotonic()-self.created_at,
+                    self.source.get('diagnostic_probe', False))
             self.bytes_read += len(chunk)
             self.last_data = time.monotonic()
             if self.last_data-self.last_observation >= 60:
@@ -275,11 +276,12 @@ class StreamHub:
             return hashlib.sha256((params['username'][0]+'\0'+params['password'][0]).encode()).hexdigest()
         return account
 
-    def occupied_accounts(self):
+    def occupied_accounts(self, include_probes=True):
         with self.lock:
             accounts = {(getattr(f, 'account_key', None) or self.account_key(
                             f.source.get('account', 'recording' if slot=='secondary' else 'primary')))
-                        for slot,f in self.slots.items() if not f.closed or f.recording}
+                        for slot,f in self.slots.items() if (include_probes or slot != 'primary-check')
+                        and (not f.closed or f.recording)}
             accounts.update(self.external_accounts.values())
             # Keep the dedicated recording login available, including when idle.
             if self.store and self.store.setting('recording_source'):
@@ -292,8 +294,18 @@ class StreamHub:
                 self.mobile['stop']()
                 self.mobile = None
 
+    def stop_probe(self, account):
+        """Real viewers and recordings always take priority over diagnostics."""
+        with self.lock:
+            probe = self.slots.get('primary-check')
+            if probe and probe.account_key == self.account_key(account):
+                probe.close()
+                self.slots.pop('primary-check', None)
+                self.feeds.pop(probe.token, None)
+
     def reserve_account(self, owner, account):
         with self.lock:
+            self.stop_probe(account)
             self.preempt_mobile(account)
             self.external_accounts[owner] = self.account_key(account)
 
@@ -303,6 +315,8 @@ class StreamHub:
 
     def acquire(self, slot, channel, source, recording=False):
         with self.lock:
+            if slot != 'primary-check':
+                self.stop_probe(source.get('account', 'recording' if slot == 'secondary' else 'primary'))
             current = self.slots.get(slot)
             if current and current.recording:
                 if current.channel['id'] != channel['id']:

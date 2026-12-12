@@ -68,10 +68,13 @@ class AdminServer(ThreadingHTTPServer):
         self.previews.mobile = self.mobile
         self.library = Library(store, self.vod, self.recordings, self.mobile)
         self.artwork_warmer = ArtworkWarmer(self.artwork)
+        from .reliability import Reliability
+        self.reliability=Reliability(store)
         self.account_health=AccountHealth(store)
         self.logos.start()
 
     def server_close(self):
+        if hasattr(self,'reliability'):self.reliability.close()
         if hasattr(self,'account_health'):self.account_health.close()
         if hasattr(self, 'previews'):
             self.previews.close()
@@ -215,6 +218,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, self.server.recordings.storage())
             elif parts.path == '/api/recordings':
                 self.reply(200, self.server.recordings.list())
+            elif parts.path == '/api/account-quality':
+                self.reply(200,self.server.reliability.status(params.get('days',['14'])[0]))
             elif parts.path == '/api/backup-account':
                 self.reply(200, BackupAccount(store).status())
             elif parts.path == '/api/recording-input':

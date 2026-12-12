@@ -314,3 +314,27 @@ tmdbStatus();
 async function imageCacheStatus(){try{const result=await api('/api/image-cache');$('image-cache-limit').value=result.limit_gb;$('image-cache-status').textContent=result.indexing?'Cachegebruik wordt berekend…':(result.bytes/1e9).toFixed(2)+' GB gebruikt van '+result.limit_gb+' GB · '+result.files+' afbeeldingen.';}catch(error){$('image-cache-status').textContent=error.message;}}
 $('image-cache-panel').addEventListener('toggle',()=>{if($('image-cache-panel').open)imageCacheStatus();});
 $('image-cache-form').onsubmit=async event=>{event.preventDefault();try{await api('/api/image-cache',{limit_gb:Number($('image-cache-limit').value)});await imageCacheStatus();$('image-cache-status').textContent+=' Opgeslagen. Opruimen gebeurt op de achtergrond.';}catch(error){$('image-cache-status').textContent=error.message;}};
+
+async function loadAccountQuality() {
+  $('quality-status').textContent='Metingen ophalen…';
+  try {
+    const result=await api('/api/account-quality?days='+$('quality-days').value);
+    const table=document.createElement('table');
+    const header=table.createTHead().insertRow();
+    for(const text of ['Account','Kijktijd','Uitval','Uitval/uur','Bufferen','Zwart beeld','Naar ander account','Gem. opstart']){const th=document.createElement('th');th.textContent=text;header.append(th);}
+    const number=value=>value===null?'—':Number(value).toLocaleString('nl-NL',{maximumFractionDigits:2});
+    const body=table.createTBody();
+    for(const account of result.accounts){
+      const label=account.account==='primary'?'Hoofdaccount':account.account==='backup'?'Backupaccount':'Eerder account';
+      const values=[label+' · '+(account.server||account.identity),number(account.hours)+' uur',number(account.faults),number(account.faults_per_hour),number(account.buffer_seconds/60)+' min ('+number(account.buffer_percent)+'%)',number(account.black_seconds/60)+' min',number(account.switches),account.average_startup_seconds===null?'—':number(account.average_startup_seconds)+' sec'];
+      const row=body.insertRow();for(const value of values){const td=row.insertCell();td.textContent=value;}
+    }
+    $('account-quality').replaceChildren(table);
+    $('quality-status').textContent=result.accounts.length?'Periode vanaf '+result.since+'. '+(result.updated?'Bijgewerkt: '+new Date(result.updated).toLocaleString('nl-NL')+'. ':'')+(result.import_error?'De laatste logimport is mislukt; bestaande metingen blijven zichtbaar.':'Automatisch ongeveer elke minuut bijgewerkt.'):'Nog geen metingen beschikbaar. De eerste logimport kan even duren.';
+    $('quality-note').textContent=result.note;
+  }catch(error){$('quality-status').textContent=error.message;}
+}
+$('quality-refresh').onclick=loadAccountQuality;
+$('quality-days').onchange=loadAccountQuality;
+$('panel-backup').addEventListener('toggle',()=>{if($('panel-backup').open)loadAccountQuality();});
+setInterval(()=>{if($('panel-backup').open&&!document.hidden)loadAccountQuality();},60000);

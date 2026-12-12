@@ -25,7 +25,8 @@ class SourceRecovery:
     def available(self, channel, sources, now):
         result=[s for s in sources if self.failures.get((channel,s.get('id')),(0,0))[0]<=now]
         # Equal-health variants retain their configured preference order.
-        return sorted(result,key=lambda s:self.failures.get((channel,s.get('id')),(0,0))[1])
+        return sorted(result,key=lambda s:(s.get('account','primary')!='primary',
+                                          self.failures.get((channel,s.get('id')),(0,0))[1]))
 
     def next_available(self, channel, sources, now):
         return min((self.failures.get((channel,s.get('id')),(now,0))[0] for s in sources),default=now+60)

@@ -15,7 +15,7 @@ except ModuleNotFoundError as error:
 class RecoveryTests(unittest.TestCase):
     def test_busy_preference_write_keeps_polling_and_hides_expired_banner(self):
         tv=self.tv
-        tv.root=Mock();tv.banner=Mock();tv.store=Mock()
+        tv.root=Mock();tv.banner=Mock();tv.store=Mock();tv.store.setting.return_value=''
         tv.store.remember_source.side_effect=sqlite3.OperationalError('database is locked')
         tv.channels=[{'id':'favorite','sources':[{'id':'primary'},{'id':'backup'}]}]
         tv.active_source_id='backup';tv.source_health=60;tv.source_healthy_since=0

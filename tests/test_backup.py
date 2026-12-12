@@ -47,17 +47,18 @@ class BackupTests(unittest.TestCase):
         self.assertNotIn('media.test', str(status))
         self.assertNotIn('private', str(self.store.favorites()))
 
-    def test_promotion_is_global_persistent_and_can_fail_back(self):
+    def test_backup_success_does_not_replace_primary_preference(self):
         self.save(playlist(('NPO One', 'NPO1.nl', 'NL| TV'), ('NL| NJAM! HD', '', 'NL| TV')))
         first = next(f for f in self.store.favorites(playback=True) if f['epg_id'] == 'NPO1.nl')
         backup = next(s for s in first['sources'] if s['account'] == 'backup')
         self.assertEqual(first['sources'][0]['account'], 'primary')
         self.store.remember_source(first['id'], backup['id'])
+        self.store.set_setting('preferred_account', 'backup')  # Legacy state is ignored.
         reloaded = Store(self.temp.name)
         for f in reloaded.favorites(playback=True):
             if any(s['account'] == 'backup' for s in f['sources']):
-                self.assertEqual(f['sources'][0]['account'], 'backup')
-        self.assertEqual(self.backup.status()['preferred'], 'backup')
+                self.assertEqual(f['sources'][0]['account'], 'primary')
+        self.assertEqual(self.backup.status()['preferred'], 'primary')
         primary = next(s for s in first['sources'] if s['account'] == 'primary')
         self.store.remember_source(first['id'], primary['id'])
         self.assertEqual(self.backup.status()['preferred'], 'primary')

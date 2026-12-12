@@ -15,6 +15,7 @@ import tkinter as tk
 from .player import Player
 from .logos import LogoCache
 from .recovery import SourceRecovery, retry_interval
+from .failback import PrimaryReturn
 from .display import Display
 from .catchup import phase
 from .casting import YouTubeReceiver, number
@@ -26,6 +27,7 @@ class TV:
     def __init__(self, store, port, bootstrap=None, fullscreen=True, recordings=None):
         self.store, self.port, self.bootstrap = store, port, bootstrap
         self.recordings = recordings
+        self.primary_return = PrimaryReturn(recordings.streams) if recordings and recordings.streams else None
         self.panel_mode = None
         self.panel_selected = 0
         self.menu_open = False
@@ -922,6 +924,7 @@ class TV:
         self.render()
 
     def choose(self, index):
+        if getattr(self, 'primary_return', None): self.primary_return.cancel()
         if self.menu_open or index >= len(self.channels):
             return
         channel = self.channels[index]
@@ -959,6 +962,7 @@ class TV:
         self.pending_zap = self.root.after(350, lambda: self.start_stream(channel))
 
     def start_stream(self, channel):
+        if getattr(self, 'primary_return', None): self.primary_return.cancel()
         self.pending_zap = None
         try:
             if self.player and self.player.process.poll() is not None:
@@ -1020,6 +1024,10 @@ class TV:
                     self.player.play(url)
             else:
                 self.player.play(url)
+            if getattr(self, 'primary_return', None) and not self.playing_recording:
+                current = next((s for s in self.channels[self.selected].get('sources', [])
+                                if s['id'] == self.active_source_id), channel)
+                self.primary_return.started(self.channels[self.selected], current, time.monotonic())
             self.root.focus_force()
             self.loading_started = time.monotonic()
             self.loading = True
@@ -1046,6 +1054,7 @@ class TV:
         self.choose(available[i])
 
     def go_home(self):
+        if getattr(self, 'primary_return', None): self.primary_return.cancel()
         self.close_programme_actions()
         self.playing_cast = False
         self.cast_ended = False
@@ -1173,12 +1182,34 @@ class TV:
                     logging.getLogger('mijntv.stream').info('stream_preference_deferred')
                     return
                 # Keep the current screen's cached sources in the same order as the database.
-                channel['sources'].sort(key=lambda source: source['id'] != source_id)
+                channel['sources'].sort(key=lambda source: (source.get('account', 'primary') != 'primary', source['id'] != source_id))
                 self.recovery_policy().healthy(channel['id'],source_id)
                 self.remembered_source = (channel['id'], source_id)
                 self.tried_sources = {source_id}
                 self.recovery_attempts = []
                 logging.getLogger('mijntv.stream').info('stream_preferred source_id=%s', source_id)
+
+    def check_primary_return(self):
+        manager = getattr(self, 'primary_return', None)
+        if not manager: return
+        if (not self.watching or self.playing_recording or getattr(self, 'playing_catchup', None)
+                or getattr(self, 'playing_cast', False) or self.loading or self.recovery_pending
+                or self.pending_zap or not self.channels
+                or (self.recordings and self.recordings.required_channel())):
+            manager.cancel()
+            return
+        channel = self.channels[self.selected]
+        from .account_health import usable
+        sources = [s for s in channel.get('sources', []) if usable(self.store, s.get('account', 'primary'))]
+        sources = self.recovery_policy().available(channel['id'], sources, time.monotonic())
+        # Do not let a phone reserve primary between the final availability
+        # check and taking the validated source into use.
+        with manager.hub.lock:
+            candidate = manager.poll(channel, sources, self.active_source_id, time.monotonic())
+            if candidate:
+                logging.getLogger('mijntv.stream').info('stream_primary_return source_id=%s', candidate['id'])
+                self.active_source_id = candidate['id']
+                self.start_stream(channel)
 
     def recovery_policy(self):
         policy=getattr(self,'source_recovery',None)
@@ -1300,11 +1331,19 @@ class TV:
                 self.recovery_pending=None
                 self.recover_stream(reason,snapshot)
         if self.player:
-            if self.watching and not self.playing_recording and time.monotonic()-self.last_stream_sample >= 15:
+            if (self.watching and not self.playing_recording and not getattr(self, 'playing_catchup', None)
+                    and not getattr(self, 'playing_cast', False) and time.monotonic()-self.last_stream_sample >= 15):
                 self.last_stream_sample = time.monotonic()
                 snapshot = self.player.snapshot()
-                logging.getLogger('mijntv.stream').info('stream_sample channel_index=%s snapshot=%s', self.selected, snapshot)
+                channel = self.channels[self.selected]
+                source = next((s for s in channel.get('sources', []) if s['id'] == self.active_source_id), {})
+                account = source.get('account', 'primary')
+                from .reliability import account_key
+                logging.getLogger('mijntv.stream').info(
+                    'stream_sample channel_index=%s account=%s account_key=%s channel_id=%s snapshot=%s',
+                    self.selected, account, account_key(self.store, account), channel['id'], snapshot)
                 self.remember_healthy_source(snapshot)
+                self.check_primary_return()
             while True:
                 try:
                     event = self.player.events.get_nowait()
@@ -1654,6 +1693,7 @@ class TV:
         try:
             self.root.mainloop()
         finally:
+            if getattr(self, 'primary_return', None): self.primary_return.close()
             self.casting.close()
             self.logo_requests.put(None)
             if self.player:

@@ -64,7 +64,7 @@ class MobilePlayback:
             self.current = None
 
     def _source(self, channel, archive=False):
-        occupied = self.streams.occupied_accounts()
+        occupied = self.streams.occupied_accounts(include_probes=False)
         now = time.monotonic()
         candidates = channel.get('sources') or [channel]
         def cost(source):
@@ -84,12 +84,14 @@ class MobilePlayback:
                 free.append((source, key))
             if key not in occupied and self.avoid.get(key, 0) <= now:
                 logging.getLogger('mijntv.stream').info('mobile_account_selected role=%s recovery=False', account)
+                self.streams.stop_probe(account)
                 return source, key
         # Cooldown is a preference after failure, not a reservation. If all
         # genuinely free accounts are cooling down, make a bounded retry.
         if free:
             source, key = min(free, key=lambda item: self.avoid.get(item[1], 0))
             logging.getLogger('mijntv.stream').info('mobile_account_selected role=%s recovery=True', source.get('account', 'primary'))
+            self.streams.stop_probe(source.get('account', 'primary'))
             return source, key
         logging.getLogger('mijntv.stream').info('mobile_accounts_unavailable reasons=%s', ','.join(sorted(set(reasons))))
         if archive:
@@ -129,7 +131,7 @@ class MobilePlayback:
         vod_role='primary';alternate=None
         if vod:
             with self.streams.lock:
-                occupied=self.streams.occupied_accounts()
+                occupied=self.streams.occupied_accounts(include_probes=False)
                 primary_busy=self.streams.account_key('primary') in occupied or not usable(self.store,'primary')
                 backup_busy=self.streams.account_key('backup') in occupied or not usable(self.store,'backup')
             logging.getLogger('mijntv.stream').info('mobile_vod_accounts kind=%s primary_busy=%s backup_busy=%s explicit_backup=%s',kind,primary_busy,backup_busy,data.get('backup_id') is not None)
