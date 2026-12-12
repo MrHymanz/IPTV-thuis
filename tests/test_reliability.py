@@ -1,4 +1,6 @@
 import json
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 import tempfile
 import unittest
@@ -14,7 +16,7 @@ class ReliabilityTests(unittest.TestCase):
         self.store.set_setting('backup_source','https://two/get.php?username=b&password=private')
         self.quality=Reliability(self.store,start=False);self.addCleanup(self.quality.close)
         self.path=Path(self.temp.name)/'stream-diagnostics.log'
-        self.day='2026-12-12'
+        self.day=datetime.now(ZoneInfo('Europe/Amsterdam')).date().isoformat()
 
     def write(self, text,mode='a'):
         with self.path.open(mode) as f:f.write(text)
