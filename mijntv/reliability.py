@@ -162,7 +162,7 @@ class Reliability:
             result.append(item)
         return {'days':days,'since':since,'first_day':first,'updated':updated[0] if updated else None,
                 'accounts':result,'import_error':self.error,'scope':'tv_live',
-                'note':'Buffer- en zwartbeeldduur zijn benaderingen op basis van metingen per 15 seconden. Historische logs zijn gekoppeld aan de huidige accountgegevens. Nieuwe metingen volgen het account ook na omwisselen. Vergelijk voldoende kijktijd en vergelijkbare zenders; er worden geen extra streams voor deze statistieken gestart.'}
+                'note':'Herstelacties tellen geregistreerde herstelpogingen; één langere storing kan meerdere acties veroorzaken. Buffer- en zwartbeeldduur zijn benaderingen op basis van metingen per 15 seconden. Historische logs zijn gekoppeld aan de huidige accountgegevens. Nieuwe metingen volgen het account ook na omwisselen. Vergelijk voldoende kijktijd en vergelijkbare zenders; er worden geen extra streams voor deze statistieken gestart.'}
 
     def close(self):
         self.stop.set()

@@ -321,7 +321,7 @@ async function loadAccountQuality() {
     const result=await api('/api/account-quality?days='+$('quality-days').value);
     const table=document.createElement('table');
     const header=table.createTHead().insertRow();
-    for(const text of ['Account','Kijktijd','Uitval','Uitval/uur','Bufferen','Zwart beeld','Naar ander account','Gem. opstart']){const th=document.createElement('th');th.textContent=text;header.append(th);}
+    for(const text of ['Account','Kijktijd','Herstelacties','Herstel/uur','Bufferen','Zwart beeld','Naar ander account','Gem. opstart']){const th=document.createElement('th');th.textContent=text;header.append(th);}
     const number=value=>value===null?'—':Number(value).toLocaleString('nl-NL',{maximumFractionDigits:2});
     const body=table.createTBody();
     for(const account of result.accounts){
