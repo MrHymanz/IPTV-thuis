@@ -11,6 +11,7 @@ import threading
 import tempfile
 import time
 from .epg import PROGRAMME_VISIBLE
+from .channel_match import compatible, favorite_number, ziggo_number, ZIGGO_EPGS
 from contextlib import contextmanager
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
@@ -207,10 +208,10 @@ class Store:
                       FROM favorites f CROSS JOIN channels c ON c.id=f.id
                       WHERE trim(c.tvg_id)<>'' AND c.manual=0""")
         seen = {}
-        rows = db.execute('''SELECT f.id,e.epg_id FROM favorites f LEFT JOIN favorite_epg e ON e.id=f.id
-                             ORDER BY f.position,f.rowid''').fetchall()
+        rows = db.execute('''SELECT f.id,f.label,c.name,e.epg_id FROM favorites f LEFT JOIN favorite_epg e ON e.id=f.id
+                             LEFT JOIN channels c ON c.id=f.id ORDER BY f.position,f.rowid''').fetchall()
         for row in rows:
-            identity = row['epg_id']
+            identity = (row['epg_id'], favorite_number(dict(row))) if row['epg_id'] else None
             if identity and identity in seen:
                 canonical = seen[identity]
                 db.execute('INSERT OR IGNORE INTO favorite_backups VALUES (?,?)', (canonical,row['id']))
@@ -506,12 +507,21 @@ class Store:
                                  COALESCE(e.epg_id,'') AS epg_id
                                  FROM favorites f LEFT JOIN channels c ON f.id=c.id
                                  LEFT JOIN favorite_epg e ON e.id=f.id ORDER BY f.position''').fetchall()
-            keys = sorted({row['epg_id'] for row in rows if row['epg_id']})
+            keys = {row['epg_id'] for row in rows if row['epg_id']}
+            if any(favorite_number(dict(row)) is not None for row in rows): keys.update(ZIGGO_EPGS)
+            keys = sorted(keys)
             candidates = {}
             if keys:
                 for row in db.execute('SELECT id,name,group_name,url,trim(tvg_id) AS epg_id FROM channels WHERE trim(tvg_id) IN ('+
                                       ','.join('?' for _ in keys)+') ORDER BY group_name,id', keys):
                     candidates.setdefault(row['epg_id'], []).append(dict(row))
+            # Provider EPG IDs sometimes point at a different numbered channel.
+            # Reuse the indexed candidate pool; never scan the full playlist here.
+            ziggo_sources = {}
+            for group in candidates.values():
+                for candidate in group:
+                    number = ziggo_number(candidate['name'])
+                    if number is not None: ziggo_sources.setdefault(number, {})[candidate['id']] = candidate
             pins = {}
             for row in db.execute('SELECT favorite_id,channel_id FROM favorite_backups ORDER BY rowid'):
                 pins.setdefault(row['favorite_id'], []).append(row['channel_id'])
@@ -526,7 +536,9 @@ class Store:
             for row in rows:
                 item = dict(row)
                 preferred = pins.get(item['id'], [])
-                alternatives = [c for c in candidates.get(item['epg_id'], [])
+                pool = {c['id']:c for c in candidates.get(item['epg_id'], [])}
+                pool.update(ziggo_sources.get(favorite_number(item), {}))
+                alternatives = [c for c in pool.values()
                                 if c['id'] != item['id'] and (c['group_name'] != item['group_name']
                                                              or c['id'] in preferred)]
                 alternatives.sort(key=lambda c: (preferred.index(c['id']) if c['id'] in preferred else len(preferred),
@@ -544,7 +556,7 @@ class Store:
                     if source['url'] not in used:
                         used.add(source['url'])
                         sources.append(source)
-                sources=[source for source in sources if source['id'] not in blocked
+                sources=[source for source in sources if compatible(item,source) and source['id'] not in blocked
                          and usable_accounts.get(source['account'],True)]
                 saved = remembered.get(item['id'])
                 sources.sort(key=lambda source: (source['account'] != preferred_account, source['id'] != saved))
@@ -605,7 +617,11 @@ class Store:
                 raise ValueError('Deze zender bestaat niet meer in de lijst.')
             self.label(label or channel['name'])
             if channel['epg_id'] and not channel['manual']:
-                existing = db.execute('SELECT f.id FROM favorites f JOIN favorite_epg e ON e.id=f.id WHERE e.epg_id=? ORDER BY f.position LIMIT 1', (channel['epg_id'],)).fetchone()
+                matches = db.execute('''SELECT f.id,f.label,c.name FROM favorites f
+                    JOIN favorite_epg e ON e.id=f.id LEFT JOIN channels c ON c.id=f.id
+                    WHERE e.epg_id=? ORDER BY f.position''', (channel['epg_id'],)).fetchall()
+                number = favorite_number({'label':label,'name':channel['name']})
+                existing = next((row for row in matches if favorite_number(dict(row)) == number), None)
                 if existing:
                     if existing['id'] != channel_id:
                         db.execute('INSERT OR IGNORE INTO favorite_backups VALUES (?,?)', (existing['id'],channel_id))

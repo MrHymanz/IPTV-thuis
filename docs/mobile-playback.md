@@ -207,3 +207,20 @@ technical stream faults, so they do not inflate account stability comparisons.
 This policy recognizes supplied track metadata; it is not a voice classifier and
 cannot identify synthetic speech already mixed into an otherwise unmarked normal
 broadcast track. Known mislabeled sources can still be explicitly blocked.
+
+### Ziggo Sport channel identity
+
+Some provider entries reuse the EPG ID of another numbered Ziggo Sport channel.
+Primary and backup matching therefore also check the channel number. Quality
+markers (4K, UHD, RAW, including Unicode variants) do not count as channel numbers;
+the unnumbered Ziggo Sport input matches Sport 1. Explicit conflicting numbers
+cannot be merged into one favourite or selected as its fallback, even through an
+old saved source or pin. Unknown automatic aliases are treated conservatively;
+explicitly selected ambiguous canonical inputs remain usable.
+
+The primary matcher reuses indexed candidates across the six legacy Ziggo EPG
+IDs, then checks names; it does not scan the large channel catalog on each TV
+refresh. Backup matching uses its indexed normalized name and country when EPG
+metadata conflicts, including favourites whose original catalog row is missing.
+A private snapshot precedes one-time metadata corrections on the mediacenter;
+provider refreshes may restore bad raw metadata, but the number guard remains.

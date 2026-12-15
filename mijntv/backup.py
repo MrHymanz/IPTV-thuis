@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .store import fetch_playlist, iter_m3u
 from .xtream import is_xtream_source, live_playlist
+from .channel_match import compatible, favorite_number
 
 
 def identity(address):
@@ -44,15 +45,18 @@ class BackupAccount:
         method = ''
         if epg:
             rows = db.execute('SELECT * FROM backup_channels WHERE tvg_id=? ORDER BY id', (epg,)).fetchall()
+            rows = [r for r in rows if compatible(favorite, dict(r))]
             if rows:
                 method = 'epg'
         if not rows:
             country, key = channel_key(favorite.get('name') or favorite['label'], favorite.get('group_name') or '')
+            if not country and re.search(r'\.[a-z]{2}$', epg): country = epg.rsplit('.',1)[1].upper()
             if key:
                 rows = db.execute('SELECT * FROM backup_channels WHERE name_key=? AND country=? ORDER BY id',
                                   (key, country)).fetchall()
                 # Different EPG identities behind the same name require a human choice.
-                if len({r['tvg_id'] for r in rows if r['tvg_id']}) > 1:
+                rows = [r for r in rows if compatible(favorite, dict(r))]
+                if favorite_number(favorite) is None and len({r['tvg_id'] for r in rows if r['tvg_id']}) > 1:
                     rows = []
                 if rows:
                     method = 'name'
