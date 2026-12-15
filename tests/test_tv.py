@@ -61,9 +61,11 @@ class TVIntegration(unittest.TestCase):
                     self.assertTrue(tv.menu_network.winfo_ismapped())
                     self.assertIn('192.168.11.10:8080/admin', tv.menu_network.cget('text'))
                     self.assertIn('192.168.1.40:8080/admin', tv.menu_network.cget('text'))
-                    self.assertGreater(tv.menu_network.winfo_y(),
-                                       tv.menu_buttons[-1].winfo_y()+tv.menu_buttons[-1].winfo_height())
-                    self.assertLessEqual(tv.menu_network.winfo_y()+tv.menu_network.winfo_height(),tv.menu.winfo_height())
+                    self.assertGreater(tv.menu_network.winfo_rooty(),
+                                       tv.menu_buttons[-1].winfo_rooty()+tv.menu_buttons[-1].winfo_height())
+                    self.assertLessEqual(tv.menu_network.winfo_rooty()+tv.menu_network.winfo_height(),
+                                         tv.menu.winfo_rooty()+tv.menu.winfo_height())
+                    self.assertEqual(tv.menu_network.winfo_height(),tv.menu_network.winfo_reqheight())
                     tv.close_menu()
                     pump()
                 self.assertEqual(tv.page_label.cget('text'),'Pagina 1 van 3')
