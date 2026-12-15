@@ -504,13 +504,8 @@ class TV:
         self.previous.configure(state='normal' if self.page else 'disabled')
         self.next.configure(state='normal' if self.page+1<pages else 'disabled')
         if not self.channels:
-            try:
-                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as connection:
-                    connection.connect(('192.0.2.1', 80))
-                    address = connection.getsockname()[0]
-            except OSError:
-                address = '<IP-adres van deze pc>'
-            text = f'Stel je zenders in via http://{address}:{self.port}/admin\nGebruikersnaam: admin'
+            text = ('Stel je zenders in via het beheer.\n'
+                    'Het beheeradres staat onderaan het zijmenu.\nGebruikersnaam: admin')
             if self.bootstrap:
                 text += f'\nEerste beheerwachtwoord: {self.bootstrap}'
             else:
