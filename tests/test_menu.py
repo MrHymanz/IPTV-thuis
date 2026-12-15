@@ -20,8 +20,9 @@ class MenuTests(unittest.TestCase):
         self.tv = TV.__new__(TV)
         self.tv.port = 8080
         self.tv.menu_network = Mock()
-        addresses = patch('mijntv.tv.local_admin_urls', return_value=['http://192.168.11.10:8080/admin'])
-        self.addresses = addresses.start()
+        self.addresses = Mock(return_value=['http://192.168.11.10:8080/admin'])
+        addresses = patch.dict(TV.render_menu.__globals__, local_admin_urls=self.addresses)
+        addresses.start()
         self.addCleanup(addresses.stop)
         self.tv.scale = 1
         self.tv.menu_open = False
