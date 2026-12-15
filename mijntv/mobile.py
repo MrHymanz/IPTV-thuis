@@ -53,7 +53,8 @@ class MobilePlayback:
         mobile = self.streams.mobile
         if mobile and mobile['owner'] == session['token']:
             self.streams.mobile = None
-        if state in ('preempted', 'error') and session.get('account'):
+        if (state in ('preempted', 'error') and session.get('account')
+                and not (state == 'error' and session.get('failure') == 'spoken_subtitles')):
             self.avoid[session['account']] = time.monotonic() + (2 if state == 'preempted' else 45)
 
     def _cleanup(self, session):
@@ -156,6 +157,7 @@ class MobilePlayback:
                 if data.get('session') != current['token']:
                     raise RecordingConflict('Er is al een mobiele speler actief. Sluit die eerst.')
             if (current and data.get('retry') is True and current.get('account')
+                    and current.get('failure') != 'spoken_subtitles'
                     and current['state'] != 'preempted'
                     and (current['state'] == 'loading' or current['process'].poll() is not None)):
                 self.avoid[current['account']] = time.monotonic() + 45
@@ -224,10 +226,11 @@ class MobilePlayback:
             if native_vod:
                 output.mkdir(mode=0o700)
             metadata_filter = ("metadata=mode=print:key=lavf.concatdec.duration:enable='eq(n,0)',metadata=mode=print:key=lavf.concat.duration:enable='eq(n,0)'," if native_vod else '')
-            command = ['ffmpeg', '-nostdin', '-hide_banner', '-nostats', '-loglevel', 'info' if fast_start else 'error',
+            command = ['ffmpeg', '-nostdin', '-hide_banner', '-nostats', '-loglevel', 'info' if fast_start or kind in ('live', 'archive') else 'error',
                        '-progress', 'pipe:1', '-stats_period', '0.5',
                        *(['-ss', str(offset)] if offset else []), '-re', '-threads', '2', *input_args,
-                       '-map', '0:v:0?', '-map', '0:a:0?', '-sn', '-dn',
+                       '-map', '0:v:0?', '-map', '0:a?' if kind in ('live','archive','recording') else '0:a:0?',
+                       '-map', '-0:a:m:language:gos?', '-sn', '-dn',
                        '-vf', metadata_filter+"scale=w='min(1280,iw)':h=-2,fps=25", '-c:v', 'libx264', '-preset', 'veryfast',
                        *(['-tune', 'zerolatency'] if fast_start else []),
                        '-profile:v', 'main', '-pix_fmt', 'yuv420p', '-threads', '2',
@@ -254,6 +257,14 @@ class MobilePlayback:
                            track_choice={key:data[key] for key in ('audio_track','subtitle_track') if key in data})
             logging.getLogger('mijntv.stream').info('mobile_start kind=%s preparation_seconds=%.2f',
                                                    kind, session['transcoder_at']-requested_at)
+            if kind in ('live','archive') and source and source.get('id'):
+                def block_spoken(identifier=source['id']):
+                    try:
+                        self.store.block_source(identifier)
+                        logging.getLogger('mijntv.stream').info('spoken_source_rejected source_id=%s mobile=True', identifier)
+                    except Exception:
+                        logging.getLogger('mijntv.stream').info('spoken_source_block_deferred mobile=True')
+                session['block_spoken'] = block_spoken
             self._observe(session)
             self.sessions[token] = session
             self.current = token
@@ -293,6 +304,7 @@ class MobilePlayback:
     @staticmethod
     def failure_details(category):
         messages = {
+            'spoken_subtitles': 'Deze bron met gesproken ondertiteling wordt overgeslagen. We proberen een andere bron.',
             'provider_denied': 'De aanbieder weigert deze stream. Controleer je kijkaccount in het beheer of probeer later opnieuw.',
             'title_unavailable': 'Deze titel is niet beschikbaar bij de aanbieder. Kies een andere film of aflevering.',
             'provider_error': 'De aanbieder heeft een storing bij deze stream. Probeer het later opnieuw.',
@@ -318,6 +330,18 @@ class MobilePlayback:
                         break
                     text = line.decode('utf-8', errors='replace').lower()
                     tracks.observe(session,text)
+                    if session.get('kind') in ('live','archive'):
+                        match = re.search(r'stream #0:\d+(?:\[[^]]+\])?(?:\(([^)]+)\))?: audio:', text)
+                        if match:
+                            session.setdefault('live_audio_languages', []).append((match[1] or 'und').lower())
+                        languages = session.get('live_audio_languages', [])
+                        spoken_only = 'stream mapping:' in text and languages and all(lang == 'gos' for lang in languages)
+                        spoken_title = 'title' in text and any(label in text for label in ('gesproken ondertitel','spoken subtitle'))
+                        if (spoken_only or spoken_title) and session.get('failure') != 'spoken_subtitles':
+                            session['failure'] = 'spoken_subtitles'
+                            if session.get('block_spoken'): session['block_spoken']()
+                            session['process'].kill()
+
                     metadata = re.search(r'lavf\.concat(?:dec)?\.duration=([0-9]+)', text)
                     if session.get('native_vod') and metadata:
                         seconds = int(metadata[1])/1_000_000

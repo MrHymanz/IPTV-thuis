@@ -63,6 +63,14 @@ class ReliabilityTests(unittest.TestCase):
         self.assertEqual(len(rows),1);self.assertEqual(rows[0]['account'],'backup')
         self.assertEqual(rows[0]['watch_seconds'],15)
 
+    def test_audio_policy_rejections_are_not_counted_as_instability(self):
+        self.write(f'{self.day} 18:00:00,000 INFO stream_first_data account=primary channel_id=npo1\n'+
+                   self.sample('00:15')+self.sample('00:30')+
+                   f'{self.day} 18:00:31,000 INFO stream_policy_rejected reason=spoken_subtitles channel_index=0\n'+
+                   f'{self.day} 18:00:32,000 INFO stream_policy_fallback source_id=backup:123\n')
+        self.quality.scan();account=self.quality.status(90)['accounts'][0]
+        self.assertEqual(account['faults'],0);self.assertEqual(account['switches'],0)
+
     def test_missing_or_malformed_samples_do_not_invent_hours_or_faults(self):
         self.write(f'{self.day} 18:00:00,000 INFO stream_first_data account=primary channel_id=npo1\n'+
                    self.sample('00:15')+self.sample('05:00')+

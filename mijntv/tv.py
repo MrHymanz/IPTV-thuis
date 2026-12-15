@@ -1216,6 +1216,35 @@ class TV:
                 self.active_source_id = candidate['id']
                 self.start_stream(channel)
 
+    def reject_spoken_source(self):
+        if (self.playing_recording or getattr(self, 'playing_cast', False)
+                or getattr(self, 'playing_catchup', None)):
+            self.show_error('Dit geluidsspoor bevat gesproken ondertiteling en wordt overgeslagen.')
+            return
+        if not self.channels: return
+        source_id = self.active_source_id
+        try:
+            self.store.block_source(source_id)
+        except sqlite3.Error:
+            logging.getLogger('mijntv.stream').info('spoken_source_block_deferred source_id=%s', source_id)
+        channel = self.channels[self.selected]
+        channel['sources'] = [s for s in channel.get('sources', []) if s.get('id') != source_id]
+        logging.getLogger('mijntv.stream').info('spoken_source_rejected source_id=%s', source_id)
+        if self.recordings and isinstance(self.recordings.required_channel(), dict):
+            self.loading = False
+            self.recovery_pending = None
+            self.show_error('Deze opnamebron gebruikt gesproken ondertiteling. Het geluid blijft uit; '
+                            'stop de opname om een andere bron te kiezen.')
+            return
+        if not channel['sources']:
+            self.loading = False
+            self.recovery_pending = None
+            if self.player: self.player.stop()
+            if self.recordings: self.recordings.stop_view()
+            self.show_error('Voor deze zender is nu geen bron zonder gesproken ondertiteling beschikbaar.')
+            return
+        self.recover_stream('spoken_subtitles')
+
     def recovery_policy(self):
         policy=getattr(self,'source_recovery',None)
         if policy is None:policy=self.source_recovery=SourceRecovery()
@@ -1272,8 +1301,9 @@ class TV:
         tried=getattr(self,'tried_sources',set())
         untried=[s for s in ready if s.get('id') and s['id'] not in tried]
         candidates=untried or [s for s in ready if s.get('id')]
-        alternative=next((s for s in candidates if s.get('account','primary')!=active.get('account','primary')),
-                         candidates[0] if candidates else None)
+        alternative=(candidates[0] if candidates else None) if reason == 'spoken_subtitles' else next(
+            (s for s in candidates if s.get('account','primary')!=active.get('account','primary')),
+            candidates[0] if candidates else None)
         other_account=alternative and alternative.get('account','primary')!=active.get('account','primary')
         # A fresh second account may rescue an exhausted variant budget, but the
         # global eight-attempt limit still bounds repeated provider failures.
@@ -1282,11 +1312,14 @@ class TV:
             self.defer_recovery(reason,snapshot,due)
             self.show_error('De uitzending blijft onderbroken. Kies een andere zender of wacht op de volgende herstelpoging.')
             return
-        log.info('stream_fault reason=%s channel_index=%s snapshot=%s',reason,self.selected,snapshot)
+        log.info('%s reason=%s channel_index=%s snapshot=%s',
+                 'stream_policy_rejected' if reason == 'spoken_subtitles' else 'stream_fault',reason,self.selected,snapshot)
         self.recovery_attempts.append(now)
         if alternative:
             self.active_source_id = alternative['id']
-            log.info('stream_fallback source_id=%s group=%s', alternative['id'], alternative.get('group_name', ''))
+            log.info('%s source_id=%s group=%s',
+                     'stream_policy_fallback' if reason == 'spoken_subtitles' else 'stream_fallback',
+                     alternative['id'], alternative.get('group_name', ''))
         log.info('stream_reopen attempt=%s', len(self.recovery_attempts))
         self.show_error('Uitzending onderbroken. Verbinding wordt hersteld…')
         if self.player:
@@ -1361,6 +1394,11 @@ class TV:
                     if now-self.last_diagnostic >= 5:
                         self.last_diagnostic = now
                         logging.getLogger('mijntv.stream').info('player_error category=%s', event['category'])
+                elif event['event'] == 'spoken-subtitles':
+                    if 'generation' in event and event['generation'] != self.player.generation:
+                        continue
+                    self.reject_spoken_source()
+                    break
                 elif event['event'] == 'stalled':
                     self.recover_stream(event.get('reason', 'stalled'), event['snapshot'])
                 elif event['event']=='file-loaded':

@@ -488,7 +488,7 @@ class Store:
 
     def block_source(self, source_id):
         """Persist exclusions across playlist refreshes and source recovery."""
-        with self.connect() as db:
+        with self.connect(timeout=0) as db:
             db.execute("INSERT OR IGNORE INTO blocked_sources VALUES (?)", (source_id,))
             db.execute("DELETE FROM favorite_source WHERE source_id=?", (source_id,))
 

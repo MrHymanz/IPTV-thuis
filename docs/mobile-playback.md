@@ -185,3 +185,25 @@ only map old role-only logs to the currently configured logins, and old shared-f
 logs can be ambiguous. Sampled durations are estimates, not exact incident lengths.
 Different channels, network paths, use times and unequal exposure can bias account
 comparisons; the UI shows measured hours and avoids naming a winner automatically.
+
+### Spoken-subtitle audio policy
+
+All native TV playback starts with audio disabled (`aid=no`). Once the decoder
+reports its tracks, it enables a normal track and excludes the provider's `gos`
+spoken-subtitle marker and explicit spoken-subtitle titles. A spoken-only live
+source is persistently blocked, removed from cached candidates, and retried using
+another primary variant before backup. This applies to every favourite and both
+viewing accounts, including automatic recovery. If no permissible source remains,
+playback stops with an explanation. An existing pinned recording is not cancelled;
+its TV audio remains disabled until the user can choose another input. Old queued
+track-rejection events cannot block a freshly zapped channel (generation check).
+
+Mobile HLS explicitly excludes GOS input tracks. Live sources with only GOS tracks
+are diagnosed before HLS starts, blocked, and retried without penalizing the whole
+account. Normal tracks on mixed inputs remain available. GOS tracks also stay out
+of VOD language choices. These policy rejections are logged separately from
+technical stream faults, so they do not inflate account stability comparisons.
+
+This policy recognizes supplied track metadata; it is not a voice classifier and
+cannot identify synthetic speech already mixed into an otherwise unmarked normal
+broadcast track. Known mislabeled sources can still be explicitly blocked.

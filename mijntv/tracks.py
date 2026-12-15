@@ -1,6 +1,7 @@
 """Safe input-track metadata and HLS text subtitles, using the existing decoder."""
 import math
 import re
+from .spoken import spoken_audio
 
 TEXT_SUBTITLES = {'subrip','srt','ass','ssa','webvtt','mov_text','text'}
 LANGUAGES = {'nl':'Nederlands','nld':'Nederlands','dut':'Nederlands','en':'Engels','eng':'Engels',
@@ -16,6 +17,7 @@ def observe(session, text):
         index, language, kind, codec = match.groups()
         group = 'audio' if kind == 'audio' else 'subtitles'
         language = language or 'und'
+        if kind == 'audio' and spoken_audio({'language':language}): return
         tracks = session.setdefault('tracks', {'audio':[], 'subtitles':[]})[group]
         if not any(track['id']==int(index) for track in tracks):
             tracks.append({'id':int(index),'language':language,'label':LANGUAGES.get(language,language if language!='und' else 'Onbekende taal'),
@@ -50,7 +52,8 @@ def configure(mobile, session, audio=None, subtitle=None, automatic=False, posit
     command=list(session['command'])
     # Replace only output maps; never open another provider input.
     start=command.index('-map');end=command.index('-vf')
-    command[start:end]=['-map','0:v:0?','-map',f'0:{audio}?' if audio is not None else '0:a:0?','-dn']
+    command[start:end]=['-map','0:v:0?','-map',f'0:{audio}?' if audio is not None else '0:a:0?',
+                        '-map','-0:a:m:language:gos?','-dn']
     for flag in ('-c:s','-var_stream_map','-master_pl_name'):
         if flag in command:
             index=command.index(flag);del command[index:index+2]

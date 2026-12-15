@@ -33,6 +33,40 @@ class RecoveryTests(unittest.TestCase):
         with patch('mijntv.tv.time.monotonic',return_value=120): tv.poll_player()
         self.assertEqual(tv.remembered_source,('favorite','backup'))
 
+    def test_spoken_source_is_persistently_excluded_before_retry(self):
+        tv=self.tv;tv.active_source_id='spoken'
+        tv.channels=[{'id':'favorite','sources':[{'id':'spoken','account':'primary'},{'id':'normal','account':'primary'}]}]
+        tv.recover_stream=Mock()
+        tv.reject_spoken_source()
+        tv.store.block_source.assert_called_once_with('spoken')
+        self.assertEqual([s['id'] for s in tv.channels[0]['sources']],['normal'])
+        tv.recover_stream.assert_called_once_with('spoken_subtitles')
+
+    def test_no_normal_source_stops_instead_of_reopening_forbidden_source(self):
+        tv=self.tv;tv.active_source_id='spoken';tv.loading=True
+        tv.channels=[{'id':'favorite','sources':[{'id':'spoken','account':'backup'}]}]
+        tv.recover_stream=Mock()
+        tv.reject_spoken_source()
+        tv.player.stop.assert_called_once();tv.recover_stream.assert_not_called()
+        self.assertFalse(tv.loading)
+        tv.show_error.assert_called_once()
+
+    def test_pinned_recording_is_preserved_when_its_audio_is_spoken_only(self):
+        tv=self.tv;tv.active_source_id='spoken';tv.loading=True
+        tv.channels=[{'id':'favorite','sources':[{'id':'spoken','account':'primary'},{'id':'normal','account':'backup'}]}]
+        tv.recordings=Mock();tv.recordings.required_channel.return_value={'id':'favorite'}
+        tv.recover_stream=Mock()
+        tv.reject_spoken_source()
+        tv.recover_stream.assert_not_called();tv.player.stop.assert_not_called()
+        tv.recordings.stop_view.assert_not_called()
+        self.assertIn('opnamebron',tv.show_error.call_args.args[0])
+
+    def test_spoken_track_recovery_prefers_another_primary_variant(self):
+        tv=self.tv;tv.active_source_id='spoken';tv.tried_sources={'spoken'}
+        tv.channels=[{'id':'favorite','sources':[{'id':'normal','account':'primary'},{'id':'backup','account':'backup'}]}]
+        tv.recover_stream('spoken_subtitles')
+        self.assertEqual(tv.active_source_id,'normal')
+
     def test_unexpected_poll_failure_still_schedules_next_tick(self):
         self.tv.root=Mock();self.tv._poll_player=Mock(side_effect=RuntimeError('temporary failure'))
         with self.assertRaises(RuntimeError): self.tv.poll_player()

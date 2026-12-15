@@ -34,7 +34,7 @@ class SourceRecovery:
 
 def retry_interval(reason, snapshot=None):
     snapshot=snapshot or {}
-    ended=reason in ('eof','error','disconnected','recording_source_ended')
+    ended=reason in ('eof','error','disconnected','recording_source_ended','spoken_subtitles')
     cache=snapshot.get('demuxer-cache-state') or {}
     ended=ended or (snapshot.get('core-idle') is True and cache.get('eof') is True)
     return 5 if ended else 60

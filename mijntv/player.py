@@ -11,6 +11,7 @@ import uuid
 
 from .video_health import black_frame
 from .audio import audio_device
+from .spoken import safe_audio, spoken_audio
 from .diagnostics import PROPERTIES, StreamWatchdog, safe_snapshot
 
 
@@ -30,6 +31,9 @@ class Player:
         self.last_warning = 0
         self.generation = 0
         self.monitor_active = False
+        self.audio_waiting_start = True
+        self.audio_choice = None
+        self.audio_rejected = False
         self.monitor_stop = threading.Event()
         self.directory = tempfile.TemporaryDirectory(prefix='iptv-')
         self.socket_path = os.path.join(self.directory.name, 'mpv.sock')
@@ -41,7 +45,7 @@ class Player:
             'mpv', '--no-config', '--idle=yes', '--keep-open=no', '--force-window=yes',
             '--wid=' + str(window_id), '--input-ipc-server=' + self.socket_path,
             '--input-default-bindings=no', '--input-vo-keyboard=no', '--input-terminal=no',
-            '--osc=no', '--osd-level=0', '--cursor-autohide=always', '--terminal=no',
+            '--aid=no', '--osc=no', '--osd-level=0', '--cursor-autohide=always', '--terminal=no',
             '--ytdl-format=bestvideo[vcodec^=avc1][height<=1080]+bestaudio/best[height<=1080]/bestvideo[height<=1080]+bestaudio/best',
             '--cache=yes', '--demuxer-max-bytes=64MiB', '--vo=gpu,x11', '--hwdec=' + hwdec,
         ] + audio, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -63,7 +67,7 @@ class Player:
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
         self.command('request_log_messages', 'warn')
-        for index, name in enumerate(('time-pos', 'duration', 'pause')):
+        for index, name in enumerate(('time-pos', 'duration', 'pause', 'track-list')):
             self.command('observe_property', index, name)
         threading.Thread(target=self._monitor, daemon=True).start()
         threading.Thread(target=self._monitor_picture, daemon=True).start()
@@ -89,6 +93,11 @@ class Player:
                         if message.get('event') == 'property-change' and message.get('name') in ('time-pos', 'duration', 'pause'):
                             with self.status_lock:
                                 self.status[message['name']] = message.get('data')
+                        if message.get('event') == 'start-file':
+                            self.audio_waiting_start = False
+                        if (message.get('event') == 'property-change' and message.get('name') == 'track-list'
+                                and not self.audio_waiting_start):
+                            self.check_audio(message.get('data'))
                         if message.get('event') == 'log-message':
                             text = message.get('text', '').lower()
                             category = 'decoder' if any(word in text for word in ('decode', 'corrupt', 'invalid nal')) else 'network' if any(word in text for word in ('http', 'connection', 'timed out', 'tls')) else 'player'
@@ -101,11 +110,24 @@ class Player:
                         if message.get('event') in ('file-loaded', 'end-file', 'shutdown'):
                             # Do not forward error text or metadata containing provider URLs.
                             self.events.put({'event': message['event'], 'reason': message.get('reason', '')})
-                    except (ValueError, UnicodeError):
+                    except (ValueError, UnicodeError, RuntimeError):
                         continue
         except OSError:
             pass
         self.events.put({'event': 'disconnected'})
+
+    def check_audio(self, tracks):
+        if not isinstance(tracks, list) or self.audio_rejected:
+            return
+        identifier, rejected = safe_audio(tracks)
+        if rejected:
+            self.audio_rejected = True
+            self.command('set_property', 'aid', 'no')
+            self.events.put({'event':'spoken-subtitles','generation':self.generation})
+        elif identifier is not None and (identifier != self.audio_choice or any(
+                t.get('type') == 'audio' and t.get('selected') and spoken_audio(t) for t in tracks)):
+            self.audio_choice = identifier
+            self.command('set_property', 'aid', identifier)
 
     def command(self, *args, request_id=None):
         with self.lock:
@@ -192,6 +214,10 @@ class Player:
                 self.check_picture()
 
     def play(self, url):
+        self.audio_waiting_start = True
+        self.audio_choice = None
+        self.audio_rejected = False
+        self.command('set_property', 'aid', 'no')
         self.ended.clear()
         with self.status_lock:
             self.generation += 1
