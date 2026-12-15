@@ -18,6 +18,11 @@ except ModuleNotFoundError as error:
 class MenuTests(unittest.TestCase):
     def setUp(self):
         self.tv = TV.__new__(TV)
+        self.tv.port = 8080
+        self.tv.menu_network = Mock()
+        addresses = patch('mijntv.tv.local_admin_urls', return_value=['http://192.168.11.10:8080/admin'])
+        self.addresses = addresses.start()
+        self.addCleanup(addresses.stop)
         self.tv.scale = 1
         self.tv.menu_open = False
         self.tv.menu_selected = 0
@@ -39,6 +44,17 @@ class MenuTests(unittest.TestCase):
 
     def key(self, name):
         return self.tv.key(SimpleNamespace(keysym=name))
+
+    def test_footer_updates_address_and_handles_disconnected_network(self):
+        self.key('Menu')
+        self.addresses.assert_called_with(8080)
+        self.assertIn('192.168.11.10:8080/admin',self.tv.menu_network.configure.call_args.kwargs['text'])
+        self.addresses.return_value=['http://192.168.178.10:8080/admin']
+        self.tv.render_menu()
+        self.assertIn('192.168.178.10:8080/admin',self.tv.menu_network.configure.call_args.kwargs['text'])
+        self.addresses.return_value=[]
+        self.tv.render_menu()
+        self.assertIn('Geen lokaal IPv4-adres',self.tv.menu_network.configure.call_args.kwargs['text'])
 
     def test_cards_draw_labels_icons_and_selected_outline(self):
         card = Mock()
