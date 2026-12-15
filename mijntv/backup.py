@@ -50,7 +50,7 @@ class BackupAccount:
                 method = 'epg'
         if not rows:
             country, key = channel_key(favorite.get('name') or favorite['label'], favorite.get('group_name') or '')
-            if not country and re.search(r'\.[a-z]{2}$', epg): country = epg.rsplit('.',1)[1].upper()
+            if favorite_number(favorite) is not None and not country and re.search(r'\.[a-z]{2}$', epg): country = epg.rsplit('.',1)[1].upper()
             if key:
                 rows = db.execute('SELECT * FROM backup_channels WHERE name_key=? AND country=? ORDER BY id',
                                   (key, country)).fetchall()
