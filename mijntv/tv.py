@@ -16,6 +16,7 @@ from .player import Player
 from .logos import LogoCache
 from .recovery import SourceRecovery, retry_interval
 from .failback import PrimaryReturn
+from .network import local_admin_urls
 from .display import Display
 from .catchup import phase
 from .casting import YouTubeReceiver, number
@@ -545,6 +546,12 @@ class TV:
         self.menu_hint = self.label(self.menu, '', 17, color='#9fb6d2')
         self.menu_hint.configure(bg=self.menu_color, anchor='w')
         self.menu_hint.pack(anchor='w', fill='x', padx=int(34*self.scale))
+        self.menu_network = self.label(self.menu, '', 14, color='#9fb6d2')
+        self.menu_network.configure(bg=self.menu_color, anchor='w')
+        self.menu_network.pack(side='bottom', anchor='w', fill='x',
+                               padx=int(34*self.scale), pady=(0, int(16*self.scale)))
+        self.menu_network.bind('<Configure>', lambda event:
+            self.menu_network.configure(wraplength=max(1, event.width)))
         close = self.small_button(self.menu, '← Sluiten', self.close_menu)
         close.configure(bg=self.menu_color, activebackground='#20364f', fg=MUTED, relief='flat')
         close.pack(side='bottom', anchor='w', padx=int(24*self.scale), pady=int(15*self.scale))
@@ -637,6 +644,8 @@ class TV:
         self.render()
 
     def render_menu(self):
+        addresses = local_admin_urls(self.port)
+        self.menu_network.configure(text='Beheer op dit netwerk\n'+('\n'.join(addresses) if addresses else 'Geen lokaal IPv4-adres beschikbaar'))
         for index, button in enumerate(self.menu_buttons):
             self.draw_menu_card(button, index)
         channel = self.channels[self.selected]['label'] if self.channels else 'Geen zender geselecteerd'

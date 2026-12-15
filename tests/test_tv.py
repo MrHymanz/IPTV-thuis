@@ -10,6 +10,7 @@ import threading
 import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 try:
     from mijntv.tv import TV
@@ -53,6 +54,18 @@ class TVIntegration(unittest.TestCase):
                     self.assertFalse(tv.loading, 'Video moet laden')
                     self.assertFalse(tv.error.winfo_ismapped(), 'Geen foutmelding bij testvideo')
                 pump()
+                with patch('mijntv.tv.local_admin_urls', return_value=[
+                        'http://192.168.11.10:8080/admin', 'http://192.168.1.40:8080/admin']):
+                    tv.toggle_menu()
+                    pump()
+                    self.assertTrue(tv.menu_network.winfo_ismapped())
+                    self.assertIn('192.168.11.10:8080/admin', tv.menu_network.cget('text'))
+                    self.assertIn('192.168.1.40:8080/admin', tv.menu_network.cget('text'))
+                    self.assertGreater(tv.menu_network.winfo_y(),
+                                       tv.menu_buttons[-1].winfo_y()+tv.menu_buttons[-1].winfo_height())
+                    self.assertLessEqual(tv.menu_network.winfo_y()+tv.menu_network.winfo_height(),tv.menu.winfo_height())
+                    tv.close_menu()
+                    pump()
                 self.assertEqual(tv.page_label.cget('text'),'Pagina 1 van 3')
                 # Channel names and missing EPG must not move the grid or logos.
                 logo_y = tv.tile_logos[0].winfo_rooty()
