@@ -187,3 +187,36 @@ class DiscoverNativeTests(VODFixture, unittest.TestCase):
         self.view.filters('category')
         self.key('Escape')
         self.assertEqual(self.view.focus, 'filters')
+
+    def test_restart_reopens_discovery_on_same_tab(self):
+        self.view.switch('series')
+        self.wait(lambda: not self.view.busy)
+        self.assertEqual(self.store.setting('tv_screen'), 'discover')
+        self.cleanup_tv()
+        self.tv = TV(self.store, 8080, fullscreen=True, recordings=self.recordings, services=self.services)
+        self.view = self.tv.discover
+        self.tv.root.report_callback_exception = lambda *error: self.errors.append(error)
+        self.wait(lambda: self.view.visible and self.view.kind == 'series' and not self.view.busy)
+        self.assertFalse(self.tv.watching)
+        self.key('Escape')
+        self.assertEqual(self.store.setting('tv_screen'), 'home')
+
+    def test_restart_reopens_same_live_favorite_and_manual_input_cancels_restore(self):
+        self.store.manual('NPO 1', 'https://example.test/1')
+        self.store.manual('NPO 2', 'https://example.test/2')
+        self.tv.refresh()
+        favorite = self.tv.channels[1]['id']
+        self.tv.navigation.remember('live', favorite)
+        self.cleanup_tv()
+        self.tv = TV(self.store, 8080, fullscreen=True, recordings=self.recordings, services=self.services)
+        self.view = self.tv.discover
+        self.tv.root.report_callback_exception = lambda *error: self.errors.append(error)
+        self.tv.start_stream = Mock()
+        self.wait(lambda: self.tv.watching)
+        self.assertEqual(self.tv.channels[self.tv.selected]['id'], favorite)
+        self.assertFalse(self.view.visible)
+        self.tv.restore_pending = True
+        self.key('Menu')
+        with patch.object(self.tv, 'choose') as choose:
+            self.tv.restore_view()
+            choose.assert_not_called()

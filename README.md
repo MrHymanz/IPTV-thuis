@@ -247,6 +247,8 @@ Op de detailpagina kun je hervatten, opnieuw beginnen, de kijklijst wijzigen en 
 
 Tijdens afspelen pauzeert OK; links/rechts spoelt vijftien seconden, of dertig seconden bij vasthouden. Met **↓** open je ondertiteling, audiotaal en eventueel de volgende aflevering. Op een toetsenbord werken ook **S** voor ondertitels en **A** voor audio. De oorspronkelijke audio krijgt voorrang wanneer de bron deze markeert; anders blijft de normale standaardtrack actief. Tracks met gesproken ondertiteling zijn uitgesloten. De tv speelt rechtstreeks via mpv, zonder mobiele transcoding. Het hoofdaccount heeft voorkeur; bij bezetting wordt alleen een betrouwbare match op een vrij backupaccount gebruikt. Een geplande opname op hetzelfde account stopt de film voordat de opname verbinding maakt.
 
+De tv bewaart het laatst geopende scherm en de livefavoriet op ID. Na een herstart of update opent dezelfde livezender opnieuw, of het laatst gebruikte tabblad van Ontdekken. Films, series, opnames en YouTube-video's starten niet automatisch opnieuw. Een verwijderde of onbeschikbare livefavoriet brengt je naar het zenderoverzicht. Een toets tijdens het opstarten annuleert het automatische herstellen; opnames houden voorrang.
+
 ## YouTube cast vanaf je telefoon
 
 De LibreELEC-tv-container bevat een YouTube-ontvanger met de naam **IPTV thuis**. Verbind je iPhone of Android-telefoon met hetzelfde lokale netwerk, open YouTube en kies **Cast → IPTV thuis**. Je telefoon bedient de video, pauze, afspeelpositie en het volume. De video speelt in de bestaande tv-app; lopende of geplande IPTV-opnames blijven behouden. **Terug** op de afstandsbediening stopt de video en opent het zenderoverzicht.

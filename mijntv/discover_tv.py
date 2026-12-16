@@ -88,6 +88,7 @@ class DiscoverTV:
     def show(self):
         self.tv.go_home()
         self.visible = True
+        self.tv.remember_view('discover', self.kind)
         self.canvas.place(relx=0, rely=0, relwidth=1, relheight=1)
         tk.Misc.lift(self.canvas)
         self.tv.root.focus_force()
@@ -95,7 +96,10 @@ class DiscoverTV:
             self.notice = 'Films en series zijn beschikbaar wanneer de backend is gestart.'
             self.draw()
             return
-        self.refresh()
+        if self.kind == 'youtube':
+            self.draw()
+        else:
+            self.refresh()
 
     def hide(self):
         self.visible = False
@@ -134,6 +138,7 @@ class DiscoverTV:
 
     def switch(self, kind):
         self.kind = kind
+        self.tv.remember_view('discover', kind)
         self.category = self.query = ''
         self.sort, self.offset, self.scope = 'title', 0, 'catalog'
         self.options = dict(genre='', year='', min_rating='', length='')
@@ -267,6 +272,7 @@ class DiscoverTV:
         self.submit(self.native.close, lambda v, e: None, generation=None, playback=True)
         self.tv.go_home()
         self.visible = True
+        self.tv.remember_view('discover', self.kind)
         self.canvas.place(relx=0, rely=0, relwidth=1, relheight=1)
         tk.Misc.lift(self.canvas)
         self.notice = error

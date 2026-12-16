@@ -13,6 +13,7 @@ import time
 import tkinter as tk
 
 from .player import Player
+from .tv_state import TVState
 from .logos import LogoCache
 from .recovery import SourceRecovery, retry_interval
 from .failback import PrimaryReturn
@@ -27,6 +28,8 @@ BG, TILE, WHITE, MUTED, AMBER = '#0c1722', '#1c2c3a', '#f5f7fa', '#b6c7d4', '#ff
 class TV:
     def __init__(self, store, port, bootstrap=None, fullscreen=True, recordings=None, services=None):
         self.store, self.port, self.bootstrap = store, port, bootstrap
+        self.navigation = TVState(store)
+        self.restore_pending = True
         self.recordings = recordings
         self.primary_return = PrimaryReturn(recordings.streams) if recordings and recordings.streams else None
         self.panel_mode = None
@@ -242,6 +245,7 @@ class TV:
         self.root.after(1000, self.update_fps)
         self.root.after(100, self.poll_player)
         self.root.after(200, self.present)
+        self.root.after(300, self.restore_view)
         self.root.after(250, self.check_display)
 
     def update_fps(self):
@@ -281,6 +285,30 @@ class TV:
             self.root.destroy()
             return
         self.root.after(250, self.check_display)
+
+    def remember_view(self, screen, kind=None):
+        navigation = getattr(self, 'navigation', None)
+        if navigation:
+            channel = self.channels[self.selected]['id'] if self.channels and self.selected < len(self.channels) else None
+            navigation.remember(screen, channel, kind)
+
+    def restore_view(self):
+        if not self.restore_pending:
+            return
+        self.restore_pending = False
+        state = self.navigation.load(self.channels)
+        if state['index'] is not None:
+            self.selected = state['index']
+            self.page = self.selected//10
+            self.render()
+        if state['screen'] == 'discover':
+            self.discover.kind = state['kind']
+            self.discover.show()
+        elif state['screen'] == 'live':
+            required = self.recordings.required_channel() if self.recordings else None
+            index = next((i for i, c in enumerate(self.channels) if c['id'] == required['id']), None) if isinstance(required, dict) else state['index']
+            if index is not None:
+                self.choose(index)
 
     def present(self):
         # Map and focus after the window manager has processed the first layout.
@@ -607,6 +635,7 @@ class TV:
                          width=max(40, width-100*scale))
 
     def toggle_menu(self):
+        self.restore_pending = False
         if self.menu_open:
             self.close_menu()
             return
@@ -652,6 +681,7 @@ class TV:
                                  wraplength=int(290*self.scale))
 
     def menu_choose(self, index=None):
+        self.restore_pending = False
         if index is not None:
             self.menu_selected = index
         self.close_menu()
@@ -931,6 +961,7 @@ class TV:
         self.render()
 
     def choose(self, index):
+        self.restore_pending = False
         if getattr(self, 'primary_return', None): self.primary_return.cancel()
         if self.menu_open or index >= len(self.channels):
             return
@@ -955,6 +986,7 @@ class TV:
         if index != self.selected:
             self.recovery_attempts = []
         self.selected, self.page = index, index//10
+        self.remember_view('live')
         self.watching = True
         self.playing_recording = None
         self.playing_catchup = None
@@ -1068,6 +1100,7 @@ class TV:
         self.choose(available[i])
 
     def go_home(self):
+        self.restore_pending = False
         discover = getattr(self, 'discover', None)
         if discover:
             if discover.playing:
@@ -1119,6 +1152,7 @@ class TV:
         self.home.place(relx=0, rely=0, relwidth=1, relheight=1)
         self.home.lift()
         self.render()
+        self.remember_view('home')
 
     def show_banner(self, seconds=4):
         self.banner.place(relx=0, rely=1, anchor='sw', relwidth=1, height=int(150*self.scale))
@@ -1639,6 +1673,7 @@ class TV:
         self.root.after(250, self.update_recording_progress)
 
     def key(self, event):
+        self.restore_pending = False
         key = event.keysym
         if hasattr(event, 'keycode') and key in ('Return', 'KP_Enter', 'space', 'r', 'R', 'XF86Record'):
             timer = self.action_releases.pop(key, None)
