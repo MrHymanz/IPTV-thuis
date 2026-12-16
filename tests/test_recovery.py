@@ -348,3 +348,22 @@ class RecoveryTests(unittest.TestCase):
         tv.recover_stream.assert_not_called()
         with patch('mijntv.tv.time.monotonic',return_value=151):tv._poll_player()
         tv.recover_stream.assert_called_once_with('loading_timeout',None)
+
+    def test_initial_av_clock_stall_reopens_primary_before_account_fallback(self):
+        tv=self.tv;tv.active_source_id='primary';tv.tried_sources={'primary'}
+        tv.channels=[{'id':'favorite','sources':[{'id':'primary','url':'one','account':'primary'},{'id':'backup','url':'two','account':'backup'}]}]
+        snapshot={'time-pos':26.32,'audio-pts':44.64,'video-black':False,'video-checked-at':98,
+                  'pause':False,'core-idle':False,'paused-for-cache':False,'seeking':False,
+                  'current-ao':'alsa','audio-out-params/samplerate':44100,
+                  'demuxer-cache-state':{'eof':False,'underrun':False,'cache-duration':24.5,'raw-input-rate':97620}}
+        player=tv.player
+        with patch('mijntv.tv.time.monotonic',return_value=100):tv.recover_stream('stalled',snapshot)
+        self.assertEqual(tv.active_source_id,'primary')
+        self.assertEqual(tv.recovery_attempts,[])
+        tv.store.forget_source.assert_not_called();player.close.assert_called_once()
+        tv.start_stream.assert_called_once_with(tv.channels[0])
+        # A repeat on the same source must still be able to fail over.
+        snapshot['video-checked-at']=158
+        with patch('mijntv.tv.time.monotonic',return_value=160):tv.recover_stream('stalled',snapshot)
+        self.assertEqual(tv.active_source_id,'backup')
+        self.assertEqual(tv.recovery_attempts,[160])

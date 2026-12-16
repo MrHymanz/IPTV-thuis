@@ -15,7 +15,7 @@ import tkinter as tk
 from .player import Player
 from .tv_state import TVState
 from .logos import LogoCache
-from .recovery import SourceRecovery, retry_interval
+from .recovery import SourceRecovery, retry_interval, buffered_audio_stall
 from .failback import PrimaryReturn
 from .network import local_admin_urls
 from .display import Display
@@ -1380,6 +1380,20 @@ class TV:
         now=time.monotonic()
         channel=self.channels[self.selected];channel_id=channel.get('id');active_id=getattr(self,'active_source_id',None)
         policy=self.recovery_policy()
+        if (reason=='stalled' and buffered_audio_stall(snapshot,now)
+                and policy.retry_player(channel_id,active_id,now)):
+            # Audio/demuxing still advance and data is buffered: restart the
+            # player once before attributing this to the provider/account.
+            self.loading=False
+            self.recovery_pending=None
+            logging.getLogger('mijntv.stream').info(
+                'stream_local_reopen reason=av_clock_stall channel_id=%s source_id=%s',channel_id,active_id)
+            if self.player:
+                self.player.close()
+                self.player=None
+            self.show_error('Videospeler wordt opnieuw gestart…')
+            self.start_stream(channel)
+            return
         if reason!='source_cooldown' and policy.failed(channel_id,active_id,getattr(self,'source_attempt_serial',0),now):
             if channel_id:
                 try:self.store.forget_source(channel_id,active_id)

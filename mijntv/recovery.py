@@ -1,11 +1,22 @@
 """Bounded, per-source cooldowns shared by zapping and automatic TV recovery."""
 from collections import OrderedDict
+import math
 
 
 class SourceRecovery:
     def __init__(self):
         self.failures=OrderedDict()
         self.last_failed_attempt=None
+        self.player_retries=OrderedDict()
+
+    def retry_player(self, channel, source, now):
+        key=(channel,source)
+        if now-self.player_retries.get(key,float('-inf'))<600:
+            return False
+        self.player_retries[key]=now
+        self.player_retries.move_to_end(key)
+        while len(self.player_retries)>512:self.player_retries.popitem(last=False)
+        return True
 
     def failed(self, channel, source, attempt, now):
         if not source:return False
@@ -38,3 +49,19 @@ def retry_interval(reason, snapshot=None):
     cache=snapshot.get('demuxer-cache-state') or {}
     ended=ended or (snapshot.get('core-idle') is True and cache.get('eof') is True)
     return 5 if ended else 60
+
+
+def buffered_audio_stall(snapshot, now):
+    """A stuck presentation clock with live buffered audio merits one local retry."""
+    snapshot=snapshot or {};cache=snapshot.get('demuxer-cache-state') or {}
+    def numeric(value):
+        return isinstance(value,(int,float)) and not isinstance(value,bool) and math.isfinite(value)
+    position,audio,checked=snapshot.get('time-pos'),snapshot.get('audio-pts'),snapshot.get('video-checked-at')
+    return (all(numeric(v) for v in (position,audio,checked)) and audio-position>=5
+            and 0<=now-checked<=20 and snapshot.get('video-black') is False
+            and snapshot.get('core-idle') is False and snapshot.get('pause') is False
+            and snapshot.get('paused-for-cache') is False and snapshot.get('seeking') is False
+            and bool(snapshot.get('current-ao')) and bool(snapshot.get('audio-out-params/samplerate'))
+            and cache.get('eof') is False and cache.get('underrun') is False
+            and numeric(cache.get('cache-duration')) and cache['cache-duration']>=5
+            and numeric(cache.get('raw-input-rate')) and cache['raw-input-rate']>0)
