@@ -20,4 +20,4 @@ jobs:
       - name: Run tests with a Full HD virtual screen
         run: xvfb-run -a -s "-screen 0 1920x1080x24" python3 -m unittest discover -s tests
       - name: Validate native TV image
-        run: docker build --build-arg VCS_REF="${{ github.sha }}" -f deploy/libreelec/Dockerfile -t iptv-thuis-tv:ci .
+        run: bash .github/scripts/validate-native-image.sh "${{ github.sha }}"
