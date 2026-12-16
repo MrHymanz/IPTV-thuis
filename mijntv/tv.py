@@ -660,17 +660,18 @@ class TV:
             self.close_menu()
             return
         self.menu_open = True
-        self.menu_selected = {'recordings': 1, 'guide': 2}.get(self.panel_mode, 0)
+        discover_visible = bool(getattr(self, 'discover', None) and self.discover.visible)
+        self.menu_selected = 3 if discover_visible else {'recordings': 1, 'guide': 2}.get(self.panel_mode, 0)
         self.menu.place(relx=0, rely=0, relwidth=.32, relheight=1)
         self.menu.lift()
-        if not self.watching and not self.panel_mode:
+        if not self.watching and not self.panel_mode and not discover_visible:
             self.layout_home()
         self.render_menu()
 
     def close_menu(self):
         self.menu_open = False
         self.menu.place_forget()
-        if not self.watching and not self.panel_mode:
+        if not self.watching and not self.panel_mode and not (getattr(self, 'discover', None) and self.discover.visible):
             self.layout_home()
 
     def layout_home(self):
@@ -708,7 +709,8 @@ class TV:
         if self.menu_selected == 0:
             self.go_home()
         elif self.menu_selected == 3:
-            self.discover.show()
+            if not self.discover.visible:
+                self.discover.show()
         else:
             self.open_panel('recordings' if self.menu_selected == 1 else 'guide')
 
@@ -1763,7 +1765,7 @@ class TV:
             self.close_cast_pairing()
             return 'break'
         discover = getattr(self, 'discover', None)
-        if discover and (discover.visible or discover.playing):
+        if discover and not self.menu_open and (discover.visible or discover.playing):
             if key in ('XF86AudioRaiseVolume', 'XF86AudioLowerVolume', 'XF86AudioMute'):
                 self.change_volume({'XF86AudioRaiseVolume':5, 'XF86AudioLowerVolume':-5}.get(key))
                 return 'break'

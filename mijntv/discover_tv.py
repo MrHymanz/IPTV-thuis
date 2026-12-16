@@ -6,6 +6,8 @@ import queue
 import time
 import tkinter as tk
 
+from .maintenance import BACKGROUND_STARTUP_DELAY
+from .tv_catalog import TVCatalogCache
 from .tv_vod import NativeVOD, resume_position, episode_after, track_options
 
 BG, PANEL, TILE, TEXT, MUTED, GOLD = '#0c1722', '#0e1e32', '#1c2c3a', '#f5f7fa', '#b6c7d4', '#ffce66'
@@ -22,9 +24,13 @@ class DiscoverTV:
         self.canvas.bind('<Button-1>', self.click)
         self.canvas.bind('<Destroy>', lambda event: self.close())
         self.pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix='tv-catalog')
+        self.image_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix='tv-artwork')
         self.play_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='tv-vod')
         self.results = queue.Queue()
         self.native = NativeVOD(services) if services else None
+        self.catalog_cache = TVCatalogCache(services) if services else None
+        self.prefetching = set()
+        self.redraw_pending = False
         self.visible = False
         self.closed = False
         self.generation = 0
@@ -52,8 +58,23 @@ class DiscoverTV:
         self.autoplay_at = None
         self.autoplay_item = None
         self.tv.root.after(80, self.poll)
+        self.tv.root.after(BACKGROUND_STARTUP_DELAY*1000, self.warm_catalog)
 
-    def submit(self, work, done, generation='current', playback=False):
+    def warm_catalog(self):
+        if self.closed:
+            return
+        self.tv.root.after(120000, self.warm_catalog)
+        if not self.services or self.playing or (self.tv.recordings and self.tv.recordings.active):
+            return
+        def load():
+            for kind in ('movie', 'series'):
+                if self.services.vod.selection(kind):
+                    page = self.catalog_cache.catalog(kind)
+                    if hasattr(self.services, 'artwork_warmer'):
+                        self.services.artwork_warmer.request_page(page, kind)
+        self.submit(load, lambda value,error: None, generation=None)
+
+    def submit(self, work, done, generation='current', playback=False, artwork=False):
         generation = self.generation if generation == 'current' else generation
         def run():
             try:
@@ -61,7 +82,7 @@ class DiscoverTV:
             except Exception as exc:
                 value, error = None, str(exc) if isinstance(exc, ValueError) else 'Dit onderdeel kon niet worden geladen. Probeer het opnieuw.'
             self.results.put((generation, done, value, error))
-        (self.play_pool if playback else self.pool).submit(run)
+        (self.play_pool if playback else self.image_pool if artwork else self.pool).submit(run)
 
     def poll(self):
         if self.closed:
@@ -73,6 +94,9 @@ class DiscoverTV:
                 break
             if generation is None or generation == self.generation:
                 done(value, error)
+        if self.redraw_pending:
+            self.redraw_pending = False
+            self.draw()
         if self.autoplay_at and time.monotonic() >= self.autoplay_at:
             item = self.autoplay_item
             self.autoplay_at = self.autoplay_item = None
@@ -117,8 +141,12 @@ class DiscoverTV:
         kind, category, query, offset, sort = self.kind, self.category, self.query, self.offset, self.sort
         options = dict(self.options)
         def load():
-            library = self.services.library.snapshot()
-            page = self.services.vod.catalog(kind, category, query, offset, sort, **options)
+            selected = self.services.vod.selection(kind)
+            reset_category = bool(category and selected is not None and category not in selected)
+            page = self.catalog_cache.catalog(kind, '' if reset_category else category, query, offset, sort, **options)
+            if reset_category:
+                page['_category_reset'] = True
+            library = self.catalog_cache.snapshot()
             if hasattr(self.services, 'artwork_warmer'):
                 self.services.artwork_warmer.request_page(page, kind)
             return page, library
@@ -129,12 +157,44 @@ class DiscoverTV:
                 self.page = dict(self.page, items=[], featured=[])
             else:
                 self.page, self.library = value
-                self.notice = self.page.get('notice', '')
+                if self.page.pop('_category_reset', False):
+                    self.category = ''
+                    self.notice = 'De vorige categorie is niet meer vrijgegeven. Je ziet nu alle toegestane categorieën.'
+                else:
+                    self.notice = self.page.get('notice', '')
             self.draw()
+            if not error:
+                self.prefetch(kind, self.category, query, offset+7, sort, options)
+                other = 'series' if kind == 'movie' else 'movie'
+                self.prefetch(other, '', '', 0, 'title', {}, other_tab=True)
             if not error and self.page.get('loading'):
                 self.tv.root.after(5000, lambda: self.refresh() if self.visible and self.generation == generation and not self.detail and not self.modal else None)
         self.submit(load, loaded)
         self.draw()
+
+    def prefetch(self, kind, category, query, offset, sort, options, other_tab=False):
+        if self.closed or not self.services or self.page.get('loading'):
+            return
+        if not other_tab and offset >= self.page.get('total', 0):
+            return
+        token = kind, category, query, offset, sort, tuple(sorted(options.items()))
+        if token in self.prefetching:
+            return
+        self.prefetching.add(token)
+        def load():
+            if other_tab and not self.services.vod.selection(kind):
+                return None
+            return self.catalog_cache.catalog(kind, category, query, offset, sort, **options)
+        def loaded(page, error):
+            self.prefetching.discard(token)
+            if error or not page or not self.visible or self.playing:
+                return
+            if hasattr(self, 'sx'):
+                for item in page['items'][:7]:
+                    self.image(item, 'poster', (333, 748, 201, 184), paint=False)
+                for item in page.get('featured', [])[:1]:
+                    self.image(item, 'backdrop', (1115, 240, 750, 280), paint=False)
+        self.submit(load, loaded, generation=None)
 
     def switch(self, kind):
         self.kind = kind
@@ -145,6 +205,7 @@ class DiscoverTV:
         self.focus = 'tab-'+kind
         self.detail = None
         self.modal = None
+        self.page = {'items': [], 'categories': [], 'featured': []}
         if kind == 'youtube':
             self.generation += 1
             self.busy = False
@@ -198,6 +259,7 @@ class DiscoverTV:
                 self.notice = error
             else:
                 self.library = value
+                self.catalog_cache.invalidate_library()
             self.draw()
         self.submit(lambda: self.services.library.save(dict(kind=item['kind'], id=item['id'], signature=item['signature'], saved=not saved)), done)
 
@@ -288,6 +350,7 @@ class DiscoverTV:
     def library_loaded(self, value, error):
         if not error:
             self.library = value
+            self.catalog_cache.invalidate_library()
         self.draw()
 
     def start_next(self):
@@ -401,6 +464,7 @@ class DiscoverTV:
         self.set_filter('query', '')
 
     def reload(self):
+        self.catalog_cache.clear()
         self.modal = None
         self.focus = 'filters'
         self.refresh()
@@ -540,7 +604,7 @@ class DiscoverTV:
         if not self.visible:
             return None
         if key in MENU:
-            self.focus = 'nav-3' if not self.focus.startswith('nav-') else 'tab-'+self.kind
+            self.tv.toggle_menu()
         elif key in BACK:
             if self.busy:
                 self.generation += 1
@@ -593,7 +657,7 @@ class DiscoverTV:
         if choices:
             self.focus = min(choices)[1]
         elif key == 'Left':
-            self.focus = 'nav-3'
+            self.tv.toggle_menu()
         elif key in ('Right', 'Down') and self.focus.startswith('item-'):
             self.paginate(1)
 
@@ -616,7 +680,7 @@ class DiscoverTV:
     def click(self, event):
         if not hasattr(self, 'sx'):
             return
-        x, y = event.x/self.sx, event.y/self.sy
+        x, y = event.x/self.sx+286, event.y/self.sy
         for b in reversed(self.buttons):
             bx, by, w, h = b['box']
             if bx <= x <= bx+w and by <= y <= by+h:
@@ -629,7 +693,7 @@ class DiscoverTV:
                 return
 
     def text(self, x, y, value, size=22, color=TEXT, width=None, bold=False, height=None):
-        item = self.canvas.create_text(x*self.sx, y*self.sy, text=str(value), anchor='nw', fill=color,
+        item = self.canvas.create_text((x-286)*self.sx, y*self.sy, text=str(value), anchor='nw', fill=color,
                                       font=('DejaVu Sans', -max(9, int(size*self.sy)), 'bold' if bold else 'normal'),
                                       width=width*self.sx if width else 0)
         if height and self.canvas.bbox(item)[3] > (y+height)*self.sy:
@@ -646,7 +710,7 @@ class DiscoverTV:
         return item
 
     def rect(self, x, y, w, h, color=TILE, outline='', thickness=2):
-        self.canvas.create_rectangle(x*self.sx, y*self.sy, (x+w)*self.sx, (y+h)*self.sy,
+        self.canvas.create_rectangle((x-286)*self.sx, y*self.sy, (x+w-286)*self.sx, (y+h)*self.sy,
                                      fill=color, outline=outline, width=thickness*self.sy)
 
     def button(self, key, box, title, action, selected=False, small=False):
@@ -656,15 +720,17 @@ class DiscoverTV:
         self.text(x+18, y+max(8, (h-(20 if small else 24)*1.5)/2), title, 20 if small else 24, GOLD if focused else TEXT, w-32, True, height=h-16)
         self.buttons.append({'key': key, 'box': box, 'action': action})
 
-    def image(self, item, asset, box):
+    def image(self, item, asset, box, paint=True):
         if not self.services or not item.get('id') or not item.get('kind'):
             return
         x, y, w, h = box
         signature = item.get('signature') or self.page.get('signature', '')
-        key = (signature, item['kind'], str(item['id']), asset, int(w*self.sx), int(h*self.sy))
+        version = item.get('cover' if asset == 'poster' else 'backdrop', '')
+        key = (signature, item['kind'], str(item['id']), asset, version, int(w*self.sx), int(h*self.sy))
         if key in self.images:
             self.images.move_to_end(key)
-            self.canvas.create_image(x*self.sx, y*self.sy, image=self.images[key], anchor='nw')
+            if paint:
+                self.canvas.create_image((x-286)*self.sx, y*self.sy, image=self.images[key], anchor='nw')
             return
         if key in self.pending_images or self.failed_images.get(key, 0) > time.monotonic() or len(self.pending_images) >= 18:
             return
@@ -684,13 +750,13 @@ class DiscoverTV:
                     self.images.popitem(last=False)
             else:
                 self.failed_images[key] = time.monotonic()+300
-            self.draw()
-        self.submit(load, ready, generation=None)
+            self.redraw_pending = True
+        self.submit(load, ready, generation=None, artwork=True)
 
     def draw(self):
         if self.closed or not (self.visible or self.modal):
             return
-        self.sx = max(1, self.canvas.winfo_width())/1920
+        self.sx = max(1, self.canvas.winfo_width())/1634
         self.sy = max(1, self.canvas.winfo_height())/1080
         if self.canvas.winfo_width() < 100:
             return
@@ -699,23 +765,7 @@ class DiscoverTV:
         if self.playing and self.modal:
             self.draw_modal()
             return
-        self.rect(0, 0, 286, 1080, PANEL)
-        self.text(28, 38, 'IPTV thuis', 29, bold=True)
-        self.text(28, 82, 'Jouw avond. Jouw keuze.', 16, MUTED, 240)
-        for i, title in enumerate(('Zenders', 'Opnames', 'Terugkijken', 'Ontdekken')):
-            def navigate(i=i):
-                if i == 3:
-                    self.focus = 'tab-'+self.kind
-                else:
-                    self.hide()
-                    self.tv.menu_choose(i)
-            self.button('nav-'+str(i), (18, 175+i*95, 250, 78), title, navigate, selected=i == 3)
-        self.text(28, 635, 'AFSTANDSBEDIENING', 15, MUTED, bold=True)
-        self.text(28, 674, '↑ ↓ ← →  Kiezen\nOK  Openen\nTerug  Eén stap terug\nF2 / O  Zijmenu', 19, MUTED, 240)
-        from .network import local_admin_urls
-        addresses = local_admin_urls(self.tv.port)
-        self.text(28, 970, 'Beheer · '+ ('\n'.join(a.removeprefix('http://').removesuffix('/admin') for a in addresses) if addresses else 'Geen netwerk'), 15, MUTED, 240)
-        self.text(330, 28, 'Ontdekken' if not self.detail else 'Ontdekken  /  '+('Series' if self.detail['kind'] == 'series' else 'Films'), 19, MUTED)
+        self.text(330, 28, 'Ontdekken' if not self.detail else 'Ontdekken  /  '+('Series' if self.detail['kind'] == 'series' else 'Films'), 32, TEXT, bold=True)
         self.text(1580, 28, 'Thuis  ·  '+time.strftime('%H:%M'), 19, MUTED)
         if self.detail:
             self.draw_detail()
@@ -860,6 +910,7 @@ class DiscoverTV:
             self.notice = error
         else:
             self.library['profile'] = value
+            self.catalog_cache.invalidate_library()
         self.draw()
 
     def toggle_subtitles(self):
@@ -871,6 +922,7 @@ class DiscoverTV:
         self.preference('autoplay_next', not prefs.get('autoplay_next', True))
 
     def draw_modal(self):
+        existing = set(self.canvas.find_all())
         modal = self.modal
         self.buttons = []
         self.rect(430, 180, 1120, 740, PANEL, GOLD, 2)
@@ -897,6 +949,12 @@ class DiscoverTV:
             if not options:
                 self.text(470, 350, 'Geen opties beschikbaar.', 24, MUTED)
         self.text(470, 866, '↑ ↓ Kiezen    OK Bevestigen    Terug Sluiten', 20, MUTED)
+        # Centre within the full discovery content, including playback overlays.
+        for item in set(self.canvas.find_all())-existing:
+            self.canvas.move(item, 113*self.sx, 0)
+        for button in self.buttons:
+            x,y,w,h = button['box']
+            button['box'] = (x+113,y,w,h)
 
     def close(self):
         if self.closed:
@@ -909,6 +967,7 @@ class DiscoverTV:
         if self.native:
             self.play_pool.submit(self.native.close)
         self.pool.shutdown(wait=True, cancel_futures=True)
+        self.image_pool.shutdown(wait=True, cancel_futures=True)
         self.play_pool.shutdown(wait=True)
         # Tk images and callbacks must be released on Tk's thread, including
         # when display settings recreate the root window.

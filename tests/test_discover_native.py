@@ -72,10 +72,12 @@ class DiscoverNativeTests(VODFixture, unittest.TestCase):
         self.assertTrue(self.view.visible)
         self.assertEqual(len(self.tv.menu_buttons), 4)
         self.key('F2')
-        self.assertEqual(self.view.focus, 'nav-3')
+        self.assertTrue(self.tv.menu_open)
+        self.assertEqual(self.tv.menu_selected, 3)
         self.key('Up')
-        self.assertEqual(self.view.focus, 'nav-2')
+        self.assertEqual(self.tv.menu_selected, 2)
         self.key('o')
+        self.assertFalse(self.tv.menu_open)
         self.assertEqual(self.view.focus, 'tab-movie')
         self.key('Escape')
         self.assertFalse(self.view.visible)
@@ -175,10 +177,20 @@ class DiscoverNativeTests(VODFixture, unittest.TestCase):
             self.view.draw()
             for b in self.view.buttons:
                 x,y,w,h = b['box']
-                self.assertGreaterEqual(x, 0)
+                self.assertGreaterEqual(x, 286)
                 self.assertLessEqual(x+w, 1920)
                 self.assertLessEqual(y+h, 1024)
+                self.assertLessEqual((x+w-286)*self.view.sx, self.view.canvas.winfo_width()+1)
             self.assertTrue(self.view.canvas.winfo_ismapped())
+
+    def test_centered_filter_dialog_accepts_pointer_selection(self):
+        self.view.focus='filters'
+        self.key('Return')
+        button=self.view.buttons[0]
+        x,y,w,h=button['box']
+        self.view.click(SimpleNamespace(x=(x+w/2-286)*self.view.sx,y=(y+h/2)*self.view.sy))
+        self.pump(.05)
+        self.assertNotEqual(self.view.modal['title'],'Filters')
 
     def test_filter_picker_and_cancel_restore_focus(self):
         self.view.focus = 'filters'
@@ -242,3 +254,34 @@ class DiscoverNativeTests(VODFixture, unittest.TestCase):
             self.tv.start_stream.assert_called_once()
             self.assertEqual(self.store.setting('tv_screen'),'home')
         self.wait(lambda:self.store.setting('tv_screen')=='live')
+
+    def test_discovery_uses_closed_shared_menu_and_left_edge_opens_it(self):
+        self.assertFalse(self.tv.menu_open)
+        self.assertFalse(self.tv.menu.winfo_ismapped())
+        self.assertFalse(any(b['key'].startswith('nav-') for b in self.view.buttons))
+        self.view.focus='tab-movie'
+        self.key('Left')
+        self.assertTrue(self.tv.menu_open)
+        self.assertEqual(self.tv.menu_selected,3)
+        self.assertAlmostEqual(self.tv.menu.winfo_width()/self.tv.content.winfo_width(),.32,places=2)
+        self.assertTrue(any(self.tv.menu_buttons[3].type(i)=='polygon' for i in self.tv.menu_buttons[3].find_all()))
+        self.key('Return')
+        self.assertFalse(self.tv.menu_open)
+        self.assertTrue(self.view.visible)
+        self.assertEqual(self.view.focus,'tab-movie')
+
+    def test_cached_tv_pages_do_not_repeat_backend_query(self):
+        self.vod.catalog=Mock(wraps=self.vod.catalog)
+        self.view.paginate(1);self.wait(lambda:not self.view.busy)
+        self.view.paginate(-1);self.wait(lambda:not self.view.busy)
+        self.vod.catalog.assert_not_called()
+
+    def test_removed_backend_category_returns_to_allowed_overview(self):
+        import json
+        self.store.set_setting('mobile_vod_selection:'+self.vod.configuration()[2],json.dumps({'movie':['1'],'series':['1']}))
+        self.vod.start_sync=Mock()
+        self.view.category='removed'
+        self.view.refresh();self.wait(lambda:not self.view.busy)
+        self.assertEqual(self.view.category,'')
+        self.assertEqual(len(self.view.page['items']),7)
+        self.assertIn('niet meer vrijgegeven',self.view.notice)
