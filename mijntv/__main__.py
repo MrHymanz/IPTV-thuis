@@ -1,4 +1,5 @@
 import argparse
+import gc
 import logging
 import getpass
 import os
@@ -109,7 +110,11 @@ def main():
         else:
             while not stop.is_set():
                 tv.run()
-                if not tv.restart_requested:
+                restart_requested = tv.restart_requested
+                tv = None
+                # Tcl interpreters must be finalized on their owning thread.
+                gc.collect()
+                if not restart_requested:
                     break
                 server.display.apply()
                 tv = TV(store, args.port, bootstrap, fullscreen=not args.windowed, recordings=server.recordings, services=server)

@@ -35,7 +35,9 @@ class DiscoverNativeTests(VODFixture, unittest.TestCase):
         self.wait(lambda: not self.view.busy)
 
     def cleanup_tv(self):
-        self.tv.discover.close()
+        self.tv.close_workers()
+        if 'report_callback_exception' in self.tv.root.__dict__:
+            del self.tv.root.report_callback_exception
         self.tv.casting.close()
         if self.tv.player:
             self.tv.player.close()
@@ -43,7 +45,11 @@ class DiscoverNativeTests(VODFixture, unittest.TestCase):
         for timer in self.tv.root.tk.call('after', 'info'):
             self.tv.root.after_cancel(timer)
         self.tv.root.destroy()
-        self.assertFalse(self.errors)
+        self.view = self.tv = None
+        errors = [str(error[1]) for error in self.errors]
+        self.errors.clear()
+        gc.collect()
+        self.assertFalse(errors)
 
     def pump(self, seconds=.1):
         end = time.monotonic()+seconds

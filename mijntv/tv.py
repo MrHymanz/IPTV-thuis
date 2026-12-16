@@ -80,7 +80,10 @@ class TV:
         self.logo_images, self.logo_pending, self.logo_retry = {}, set(), {}
         self.logo_requests, self.logo_results = queue.Queue(), queue.Queue()
         self.logo_cache = LogoCache(Path(store.path).parent)
-        threading.Thread(target=self.load_logos, daemon=True).start()
+        self.logo_stop = threading.Event()
+        self.logo_thread = threading.Thread(target=self.load_logos,
+            args=(self.logo_requests,self.logo_results,self.logo_cache,self.scale,self.logo_stop),daemon=True)
+        self.logo_thread.start()
         self.channels, self.selected, self.page = [], 0, 0
         self.watching, self.player, self.pending_zap = False, None, None
         self.message_until = 0
@@ -239,6 +242,7 @@ class TV:
         self.root.bind('<F11>', self.toggle_fullscreen)
         self.root.bind('<Control-q>', lambda e: self.root.destroy())
         self.root.protocol('WM_DELETE_WINDOW', self.root.destroy)
+        self.root.bind('<Destroy>', lambda event: self.close_workers() if event.widget == self.root else None, add='+')
         self.refresh()
         self.tick()
         self.update_storage()
@@ -424,18 +428,19 @@ class TV:
             self.player.command('set_property', 'mute', self.muted)
         return True
 
-    def load_logos(self):
+    @staticmethod
+    def load_logos(requests, results, cache, scale, stop):
         try:
             from PIL import Image, ImageDraw, ImageOps
         except ImportError:
             return  # The text-only interface remains usable without Pillow.
-        width, height = int(180*self.scale), int(85*self.scale)
-        while True:
-            url = self.logo_requests.get()
-            if url is None:
+        width, height = int(180*scale), int(85*scale)
+        while not stop.is_set():
+            url = requests.get()
+            if url is None or stop.is_set():
                 return
             try:
-                data, _ = self.logo_cache.get(url)
+                data, _ = cache.get(url)
                 with Image.open(io.BytesIO(data)) as source:
                     if source.width > 4096 or source.height > 4096:
                         raise ValueError('Logo te groot.')
@@ -444,9 +449,9 @@ class TV:
                 ImageDraw.Draw(badge).rounded_rectangle((0, 0, width-1, height-1),
                                                         radius=12, fill='white')
                 badge.alpha_composite(logo, ((width-logo.width)//2, (height-logo.height)//2))
-                self.logo_results.put((url, badge))
+                results.put((url, badge))
             except Exception:
-                self.logo_results.put((url, None))
+                results.put((url, None))
 
     def poll_logos(self):
         changed = False
@@ -757,9 +762,10 @@ class TV:
             generation = self.guide_generation
             channel_id = self.panel_channel
             future = Future()
+            provider = self.recordings.catchup
             def fetch():
                 try:
-                    future.set_result(self.recordings.catchup.guide(channel_id))
+                    future.set_result(provider.guide(channel_id))
                 except Exception as error:
                     future.set_exception(error)
             threading.Thread(target=fetch, daemon=True).start()
@@ -1871,13 +1877,22 @@ class TV:
         self.root.attributes('-fullscreen', not self.root.attributes('-fullscreen'))
         return 'break'
 
+    def close_workers(self):
+        if getattr(self,'workers_closed',False):
+            return
+        self.workers_closed=True
+        if getattr(self,'discover',None):self.discover.close()
+        if getattr(self,'logo_stop',None):self.logo_stop.set()
+        self.logo_requests.put(None)
+        if getattr(self,'logo_thread',None):self.logo_thread.join(timeout=10)
+        self.logo_images.clear()
+
     def run(self):
         try:
             self.root.mainloop()
         finally:
             if getattr(self, 'primary_return', None): self.primary_return.close()
-            if getattr(self, 'discover', None): self.discover.close()
+            self.close_workers()
             self.casting.close()
-            self.logo_requests.put(None)
             if self.player:
                 self.player.close()

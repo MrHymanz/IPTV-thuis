@@ -1,3 +1,4 @@
+import gc
 import os
 from pathlib import Path
 import queue
@@ -44,6 +45,8 @@ class RecordingTVTests(unittest.TestCase):
                 for timer in tv.root.tk.call('after', 'info'):
                     tv.root.after_cancel(timer)
                 tv.root.destroy()
+                tv = None
+                gc.collect()
 
     def test_remote_navigation_epg_record_and_playback(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'IPTV_RECORDING_DIR':directory+'/recordings'}):
@@ -86,5 +89,7 @@ class RecordingTVTests(unittest.TestCase):
                 for timer in tv.root.tk.call('after', 'info'):
                     tv.root.after_cancel(timer)
                 tv.root.destroy()
+                tv = None
+                gc.collect()
 
 if __name__ == '__main__': unittest.main()

@@ -1,4 +1,5 @@
 """Optional real display/mpv integration test; runs with X11 (including Xvfb)."""
+import gc
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
@@ -132,6 +133,8 @@ class TVIntegration(unittest.TestCase):
                 for timer in tv.root.tk.call('after', 'info'):
                     tv.root.after_cancel(timer)
                 tv.root.destroy()
+                tv = None
+                gc.collect()
                 files.shutdown()
                 files.server_close()
 

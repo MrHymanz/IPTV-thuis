@@ -1,5 +1,6 @@
 """Native timeline behavior and Full HD bounds, exercised with Tk/Xvfb."""
 import os
+import gc
 import queue
 import tempfile
 import time
@@ -42,13 +43,16 @@ class NativeGuideTests(unittest.TestCase):
         self.pump(.4)
 
     def cleanup(self):
-        self.tv.discover.close()
-        self.tv.logo_requests.put(None)
+        if self.tv is None:
+            return
+        self.tv.close_workers()
         if self.tv.player:
             self.tv.player.close()
         for timer in self.tv.root.tk.call('after', 'info'):
             self.tv.root.after_cancel(timer)
         self.tv.root.destroy()
+        self.tv = None
+        gc.collect()
 
     def pump(self, duration=.1):
         end=time.monotonic()+duration
@@ -202,6 +206,23 @@ class NativeGuideTests(unittest.TestCase):
         future=Mock();future.done.return_value=True
         self.tv.poll_guide(future,generation)
         future.result.assert_not_called()
+
+    def test_destroyed_window_is_not_retained_by_pending_guide_request(self):
+        import threading,weakref
+        started=threading.Event();release=threading.Event()
+        def delayed(*args):
+            started.set();release.wait(3)
+            return {'programmes':[], 'notice':'', 'days':3}
+        with patch.object(self.recordings.catchup,'guide',side_effect=delayed):
+            self.tv.open_panel('guide')
+            self.assertTrue(started.wait(1))
+            window=weakref.ref(self.tv)
+            try:
+                self.cleanup()
+                gc.collect()
+                self.assertIsNone(window())
+            finally:
+                release.set()
 
 
 if __name__ == '__main__': unittest.main()
