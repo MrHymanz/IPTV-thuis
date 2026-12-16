@@ -291,7 +291,21 @@ class TV:
         navigation = getattr(self, 'navigation', None)
         if navigation:
             channel = self.channels[self.selected]['id'] if self.channels and self.selected < len(self.channels) else None
-            navigation.remember(screen, channel, kind)
+            try:
+                saved = navigation.remember(screen, channel, kind)
+            except sqlite3.Error:
+                saved = False
+            if not saved and not getattr(self, 'navigation_retry', None):
+                self.navigation_retry = self.root.after(1000, self.flush_navigation)
+
+    def flush_navigation(self):
+        self.navigation_retry = None
+        try:
+            saved = self.navigation.flush()
+        except sqlite3.Error:
+            saved = False
+        if not saved:
+            self.navigation_retry = self.root.after(1000, self.flush_navigation)
 
     def restore_view(self):
         if not self.restore_pending:

@@ -568,17 +568,23 @@ class Recordings:
 
     def run(self, stop):
         # Active processes cannot survive application/container restart. Keep partial files.
-        with self.store.connect() as db:
-            db.execute("UPDATE recordings SET state='interrupted',error='Onderbroken door een herstart; het gedeeltelijke bestand blijft bewaard.' WHERE state='recording'")
+        initialized = False
         maintenance_at=time.monotonic()+BACKGROUND_STARTUP_DELAY
-        while not stop.is_set():
+        while not stop.is_set() or not initialized:
             try:
+                if not initialized:
+                    with self.store.connect() as db:
+                        db.execute("UPDATE recordings SET state='interrupted',error='Onderbroken door een herstart; het gedeeltelijke bestand blijft bewaard.' WHERE state='recording'")
+                    initialized = True
+                if stop.is_set():
+                    break
                 self.step()
                 if time.monotonic()>=maintenance_at:
                     self.refresh_input_background()
             except Exception:
                 print('Opnamecontrole mislukt; wordt opnieuw geprobeerd.', flush=True)
-            stop.wait(2)
+            if stop.wait(2):
+                break
         self.close()
 
     def close(self):

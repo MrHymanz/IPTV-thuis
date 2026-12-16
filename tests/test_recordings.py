@@ -201,5 +201,21 @@ class RecordingTests(unittest.TestCase):
         self.assertIn(b'video',result); self.assertIn(b'audio',result)
         self.assertIsNone(self.recorder.manifest)
 
+    def test_initial_busy_database_does_not_kill_recording_scheduler(self):
+        from contextlib import contextmanager
+        import sqlite3
+        original=self.store.connect
+        attempts=[]
+        @contextmanager
+        def connect(*args,**kwargs):
+            attempts.append(True)
+            if len(attempts)==1:raise sqlite3.OperationalError('database is locked')
+            with original(*args,**kwargs) as db:yield db
+        stop=threading.Event()
+        with patch.object(self.store,'connect',connect),patch.object(stop,'wait',side_effect=[False,True]),patch.object(self.recorder,'step',side_effect=stop.set) as step:
+            self.recorder.run(stop)
+        self.assertEqual(len(attempts),2)
+        step.assert_called_once()
+
 
 if __name__ == '__main__': unittest.main()

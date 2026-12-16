@@ -37,3 +37,25 @@ class TVStateTests(unittest.TestCase):
         self.store.set_setting('tv_screen', 'provider-url')
         self.store.set_setting('tv_discover_kind', 'unknown')
         self.assertEqual(self.state.load([]), {'screen':'home', 'index':None, 'kind':'movie'})
+
+    def test_locked_catalogue_does_not_block_restoring_unchanged_live_state(self):
+        import sqlite3,time
+        self.state.remember('live', 'two')
+        with sqlite3.connect(self.store.path) as writer:
+            writer.execute('BEGIN IMMEDIATE')
+            start=time.monotonic()
+            self.assertTrue(self.state.remember('live', 'two'))
+            self.assertLess(time.monotonic()-start, .5)
+
+    def test_locked_catalogue_defers_and_keeps_latest_navigation(self):
+        import sqlite3,time
+        self.state.remember('home', 'one')
+        with sqlite3.connect(self.store.path) as writer:
+            writer.execute('BEGIN IMMEDIATE')
+            start=time.monotonic()
+            self.assertFalse(self.state.remember('live', 'two'))
+            self.assertFalse(self.state.remember('discover', kind='series'))
+            self.assertLess(time.monotonic()-start, .5)
+            self.assertEqual(self.store.setting('tv_screen'), 'home')
+        self.assertTrue(self.state.flush())
+        self.assertEqual(self.state.load(self.channels), {'screen':'discover','index':1,'kind':'series'})

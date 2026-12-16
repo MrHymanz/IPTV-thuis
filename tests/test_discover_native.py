@@ -220,3 +220,19 @@ class DiscoverNativeTests(VODFixture, unittest.TestCase):
         with patch.object(self.tv, 'choose') as choose:
             self.tv.restore_view()
             choose.assert_not_called()
+
+    def test_busy_database_cannot_abort_live_selection(self):
+        import sqlite3
+        self.store.manual('NPO 1', 'https://example.test/1')
+        self.tv.go_home();self.tv.refresh()
+        self.tv.start_stream=Mock()
+        with sqlite3.connect(self.store.path) as writer:
+            writer.execute('BEGIN IMMEDIATE')
+            started=time.monotonic()
+            self.tv.choose(0)
+            self.assertLess(time.monotonic()-started,.5)
+            self.assertTrue(self.tv.watching)
+            self.pump(.4)
+            self.tv.start_stream.assert_called_once()
+            self.assertEqual(self.store.setting('tv_screen'),'home')
+        self.wait(lambda:self.store.setting('tv_screen')=='live')
