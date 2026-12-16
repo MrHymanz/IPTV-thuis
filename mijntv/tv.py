@@ -87,6 +87,7 @@ class TV:
         self.recovery_attempts = []
         self.recovery_pending = None
         self.loading = False
+        self.player_start_failures = 0
         self.active_source_id = None
         self.tried_sources = set()
         self.last_diagnostic = 0
@@ -961,6 +962,7 @@ class TV:
         self.render()
 
     def choose(self, index):
+        self.player_start_failures = 0
         self.restore_pending = False
         if getattr(self, 'primary_return', None): self.primary_return.cancel()
         if self.menu_open or index >= len(self.channels):
@@ -1003,6 +1005,8 @@ class TV:
     def start_stream(self, channel):
         if getattr(self, 'primary_return', None): self.primary_return.cancel()
         self.pending_zap = None
+        self.loading = False
+        stage = 'player_init'
         try:
             if self.player and self.player.process.poll() is not None:
                 self.player.close()
@@ -1026,8 +1030,10 @@ class TV:
                     return
                 self.player_future = None
                 self.player = future.result()
+                stage = 'player_control'
                 self.player.command('set_property', 'volume', self.volume)
                 self.player.command('set_property', 'mute', self.muted)
+            stage = 'source_selection'
             if not self.playing_recording:
                 sources = channel.get('sources') or [channel]
                 from .account_health import usable
@@ -1050,6 +1056,7 @@ class TV:
             self.source_attempt_serial=getattr(self,'source_attempt_serial',0)+1
             self.player.watchdog_enabled = not self.playing_recording
             logging.getLogger('mijntv.stream').info('stream_start channel_index=%s', self.selected)
+            stage = 'stream_prepare'
             url = self.recordings.viewing_url(self.channels[self.selected],channel) if self.recordings and not self.playing_recording else channel['url']
             if self.recordings and not self.playing_recording:
                 source_id=self.recordings.viewing_source_id()
@@ -1057,6 +1064,7 @@ class TV:
                     self.active_source_id=source_id
                     self.tried_sources.add(source_id)
                 self.playing_stream_token=self.recordings.viewing_token()
+            stage = 'player_load'
             if getattr(self, 'playing_catchup', None):
                 with self.recordings.lock:
                     self.recordings.reserve_archive(self.player.stop_and_wait)
@@ -1074,6 +1082,13 @@ class TV:
             self.root.focus_force()
             self.loading_started = time.monotonic()
             self.loading = True
+            source = next((s for s in self.channels[self.selected].get('sources', [])
+                           if s.get('id') == self.active_source_id), channel) if not self.playing_recording else {}
+            logging.getLogger('mijntv.stream').info(
+                'stream_loading channel_index=%s account=%s source_id=%s startup_retries=%s',
+                self.selected, source.get('account', 'primary') if not self.playing_recording else 'local',
+                source.get('id'), getattr(self, 'player_start_failures', 0))
+            self.player_start_failures = 0
         except ValueError as error:
             self.loading = False
             if self.playing_recording == 'vod':
@@ -1082,11 +1097,37 @@ class TV:
             if self.recordings and isinstance(self.recordings.required_channel(),dict):
                 self.recording_recovery_needed=True
             self.show_error(str(error))
-        except (RuntimeError, OSError):
-            if not self.playing_recording:
-                self.loading_started = time.monotonic() - 51
-                self.loading = True
-            self.show_error('De zender kon niet starten. Kies een andere zender of druk op Terug.')
+        except (RuntimeError, OSError) as error:
+            self.retry_player_start(channel, stage, error)
+
+    def retry_player_start(self, channel, stage, error):
+        # mpv/IPC/socket setup errors are local failures, not evidence that the
+        # selected provider source is broken. Never invent a stream timeout.
+        self.loading = False
+        self.recovery_pending = None
+        self.player_start_failures = getattr(self, 'player_start_failures', 0)+1
+        logging.getLogger('mijntv.stream').info(
+            'player_start_failed stage=%s attempt=%s error_type=%s channel_index=%s',
+            stage, self.player_start_failures, type(error).__name__, self.selected)
+        if self.player:
+            try:
+                self.player.close()
+            except (RuntimeError, OSError):
+                pass
+            self.player = None
+        if self.player_start_failures <= 2:
+            self.show_error('Videospeler wordt klaargezet…')
+            # Keep the whole favorite so the selected source remains available;
+            # recordings/VOD already carry a private, direct playback address.
+            target = self.channels[self.selected] if not self.playing_recording else channel
+            self.pending_zap = self.root.after(self.player_start_failures*1000,
+                                               lambda: self.start_stream(target))
+        else:
+            message = 'De videospeler kon niet starten. Ga terug en kies de zender of video opnieuw.'
+            if self.playing_recording == 'vod':
+                self.discover.stop(error=message)
+            else:
+                self.show_error(message)
 
     def zap(self, delta):
         available = [i for i,c in enumerate(self.channels) if c['available']]
@@ -1100,6 +1141,7 @@ class TV:
         self.choose(available[i])
 
     def go_home(self):
+        self.player_start_failures = 0
         self.restore_pending = False
         discover = getattr(self, 'discover', None)
         if discover:
@@ -1496,7 +1538,8 @@ class TV:
                         continue
                     self.recover_stream(event.get('reason') or 'disconnected', self.player.snapshot())
                     break
-        if self.watching and getattr(self,'loading',False) and time.monotonic()-self.loading_started>50:
+        if (self.watching and getattr(self,'loading',False) and not self.pending_zap
+                and time.monotonic()-self.loading_started>50):
             self.loading = False
             if self.playing_recording:
                 self.show_error('Verbinden duurt te lang. Kies een andere opname of druk op Terug.')

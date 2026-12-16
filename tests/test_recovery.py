@@ -274,3 +274,77 @@ class RecoveryTests(unittest.TestCase):
         self.tv.watching=False;self.recover(100)
         self.tv.watching=True;self.tv.playing_recording='recording';self.recover(200)
         self.tv.start_stream.assert_not_called()
+
+    def test_failed_player_creation_retries_same_favorite_without_source_penalty(self):
+        from concurrent.futures import Future
+        tv=self.tv
+        tv.start_stream=TV.start_stream.__get__(tv,TV)
+        tv.root=Mock();tv.video=Mock();tv.player=None
+        tv.volume=100;tv.muted=False;tv.tried_sources=set()
+        tv.active_source_id='primary'
+        tv.channels=[{'id':'favorite','sources':[{'id':'primary','url':'one','account':'primary'},
+                                               {'id':'backup','url':'two','account':'backup'}]}]
+        tv.player_future=Future();tv.player_future.set_exception(RuntimeError('mpv startup'))
+        tv.recover_stream=Mock()
+        with patch('mijntv.tv.time.monotonic',return_value=100), self.assertLogs('mijntv.stream',level='INFO') as logs:
+            tv.start_stream(tv.channels[0])
+        self.assertFalse(tv.loading)
+        self.assertEqual(tv.active_source_id,'primary')
+        self.assertEqual(tv.recovery_attempts,[])
+        tv.recover_stream.assert_not_called();tv.store.forget_source.assert_not_called()
+        self.assertIn('player_start_failed stage=player_init attempt=1', '\n'.join(logs.output))
+        delay,retry=tv.root.after.call_args.args
+        self.assertEqual(delay,1000)
+        player=Mock();tv.player_future=Future();tv.player_future.set_result(player)
+        with patch('mijntv.tv.time.monotonic',return_value=120):retry()
+        player.play.assert_called_once_with('one')
+        self.assertTrue(tv.loading);self.assertEqual(tv.loading_started,120)
+        self.assertEqual(tv.player_start_failures,0)
+
+    def test_local_ipc_failure_keeps_source_and_retries_with_clean_player(self):
+        tv=self.tv;tv.start_stream=TV.start_stream.__get__(tv,TV)
+        player=tv.player;player.process.poll.return_value=None
+        player.play.side_effect=OSError('local ipc')
+        tv.root=Mock();tv.volume=100;tv.muted=False
+        tv.active_source_id='backup';tv.tried_sources={'backup'}
+        tv.channels=[{'id':'favorite','sources':[{'id':'primary','url':'one'}, {'id':'backup','url':'two'}]}]
+        tv.start_stream(tv.channels[0])
+        player.close.assert_called_once()
+        self.assertIsNone(tv.player)
+        self.assertFalse(tv.loading)
+        self.assertEqual(tv.active_source_id,'backup')
+        tv.store.forget_source.assert_not_called()
+        self.assertEqual(tv.root.after.call_args.args[0],1000)
+
+    def test_local_player_retry_is_bounded_without_stream_failure(self):
+        from concurrent.futures import Future
+        tv=self.tv;tv.start_stream=TV.start_stream.__get__(tv,TV)
+        tv.root=Mock();tv.video=Mock();tv.player=None
+        tv.volume=100;tv.muted=False;tv.tried_sources=set()
+        for attempt in range(3):
+            tv.player_future=Future();tv.player_future.set_exception(RuntimeError('mpv startup'))
+            tv.start_stream(tv.channels[0])
+        self.assertEqual(tv.root.after.call_count,2)
+        self.assertIsNone(tv.pending_zap)
+        self.assertFalse(tv.loading)
+        self.assertEqual(tv.recovery_attempts,[])
+        self.assertIn('videospeler',tv.show_error.call_args.args[0])
+
+    def test_pending_player_initialization_does_not_inherit_old_loading_timeout(self):
+        from concurrent.futures import Future
+        tv=self.tv;tv.start_stream=TV.start_stream.__get__(tv,TV)
+        tv.root=Mock();tv.video=Mock();tv.player=None;tv.player_future=Future()
+        tv.loading=True;tv.loading_started=0
+        with patch('mijntv.tv.time.monotonic',return_value=100):tv.start_stream(tv.channels[0])
+        self.assertFalse(tv.loading)
+        self.assertIsNotNone(tv.pending_zap)
+
+    def test_real_stream_timeout_still_recovers_after_actual_load(self):
+        tv=self.tv;tv.root=Mock();tv.player=None;tv.pending_zap=None
+        tv.update_watch_clock=Mock();tv.message_until=1000
+        tv.loading=True;tv.loading_started=100
+        tv.recover_stream=Mock()
+        with patch('mijntv.tv.time.monotonic',return_value=149):tv._poll_player()
+        tv.recover_stream.assert_not_called()
+        with patch('mijntv.tv.time.monotonic',return_value=151):tv._poll_player()
+        tv.recover_stream.assert_called_once_with('loading_timeout',None)

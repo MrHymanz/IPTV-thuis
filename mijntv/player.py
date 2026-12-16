@@ -1,5 +1,6 @@
 """mpv IPC controller. Stream credentials never go into process arguments."""
 import json
+import logging
 import os
 import queue
 import socket
@@ -41,6 +42,7 @@ class Player:
         device = audio_device()
         if device:
             audio = ['--ao=alsa', '--audio-device=' + device, '--audio-channels=stereo']
+        initialized_at = time.monotonic()
         self.process = subprocess.Popen([
             'mpv', '--no-config', '--idle=yes', '--keep-open=no', '--force-window=yes',
             '--wid=' + str(window_id), '--input-ipc-server=' + self.socket_path,
@@ -61,14 +63,24 @@ class Player:
                 conn.close()
                 time.sleep(.05)
         if self.connection is None:
+            logging.getLogger('mijntv.stream').info(
+                'player_initialization_failed reason=%s process_exit=%s elapsed_seconds=%.2f',
+                'mpv_exited' if self.process.poll() is not None else 'ipc_timeout',
+                self.process.poll(), time.monotonic()-initialized_at)
             self.close()
             raise RuntimeError('De videospeler kon niet starten. Controleer mpv en de beeldscherminstellingen.')
         os.chmod(self.socket_path, 0o600)
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
-        self.command('request_log_messages', 'warn')
-        for index, name in enumerate(('time-pos', 'duration', 'pause', 'track-list')):
-            self.command('observe_property', index, name)
+        try:
+            self.command('request_log_messages', 'warn')
+            for index, name in enumerate(('time-pos', 'duration', 'pause', 'track-list')):
+                self.command('observe_property', index, name)
+        except (RuntimeError, OSError):
+            logging.getLogger('mijntv.stream').info('player_initialization_failed reason=ipc_setup')
+            self.close()
+            raise
+        logging.getLogger('mijntv.stream').info('player_ready elapsed_seconds=%.2f', time.monotonic()-initialized_at)
         threading.Thread(target=self._monitor, daemon=True).start()
         threading.Thread(target=self._monitor_picture, daemon=True).start()
 
