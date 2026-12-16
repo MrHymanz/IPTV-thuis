@@ -1,0 +1,189 @@
+"""Remote navigation and rendering of the actual native discovery view."""
+import io
+import gc
+import os
+import queue
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from test_tv_vod import VODFixture
+try:
+    import tkinter as tk
+    from mijntv.tv import TV
+except (ImportError, AttributeError):
+    TV = None
+
+
+@unittest.skipUnless(TV and os.environ.get('DISPLAY'), 'Tk en X11 nodig')
+class DiscoverNativeTests(VODFixture, unittest.TestCase):
+    def setUp(self):
+        gc.collect()
+        super().setUp()
+        from PIL import Image
+        data = io.BytesIO()
+        Image.new('RGB', (40, 60), '#274056').save(data, 'PNG')
+        self.services.artwork = Mock()
+        self.services.artwork.get.return_value = (data.getvalue(), 'image/png')
+        self.tv = TV(self.store, 8080, fullscreen=True, recordings=self.recordings, services=self.services)
+        self.addCleanup(self.cleanup_tv)
+        self.errors = []
+        self.tv.root.report_callback_exception = lambda *error: self.errors.append(error)
+        self.view = self.tv.discover
+        self.tv.menu_choose(3)
+        self.wait(lambda: not self.view.busy)
+
+    def cleanup_tv(self):
+        self.tv.discover.close()
+        self.tv.casting.close()
+        if self.tv.player:
+            self.tv.player.close()
+        self.tv.logo_requests.put(None)
+        for timer in self.tv.root.tk.call('after', 'info'):
+            self.tv.root.after_cancel(timer)
+        self.tv.root.destroy()
+        self.assertFalse(self.errors)
+
+    def pump(self, seconds=.1):
+        end = time.monotonic()+seconds
+        while time.monotonic() < end:
+            self.tv.root.update()
+            time.sleep(.005)
+
+    def wait(self, condition):
+        end = time.monotonic()+4
+        while not condition() and time.monotonic() < end:
+            self.pump(.02)
+        self.assertTrue(condition())
+        self.pump(.05)
+
+    def key(self, name, char=''):
+        self.tv.key(SimpleNamespace(keysym=name, char=char))
+        self.pump(.02)
+
+    def test_side_menu_hotkeys_and_navigation_return(self):
+        self.assertTrue(self.view.visible)
+        self.assertEqual(len(self.tv.menu_buttons), 4)
+        self.key('F2')
+        self.assertEqual(self.view.focus, 'nav-3')
+        self.key('Up')
+        self.assertEqual(self.view.focus, 'nav-2')
+        self.key('o')
+        self.assertEqual(self.view.focus, 'tab-movie')
+        self.key('Escape')
+        self.assertFalse(self.view.visible)
+        self.assertTrue(self.tv.home.winfo_ismapped())
+
+    def test_physical_search_enter_and_remote_onscreen_keyboard(self):
+        self.view.search()
+        self.key('f', 'F'); self.key('i', 'i')
+        self.key('Return')
+        self.wait(lambda: not self.view.busy)
+        self.assertEqual(self.view.query, 'Fi')
+        self.assertIsNone(self.view.modal)
+        self.view.search()
+        self.key('Right'); self.key('Return')
+        self.assertEqual(self.view.modal['search'], 'FiB')
+        self.key('Escape')
+        self.assertEqual(self.view.focus, 'search')
+
+    def test_every_title_is_reachable_across_native_pages(self):
+        seen = set()
+        for page in range(4):
+            seen.update(i['id'] for i in self.view.page['items'][:7])
+            self.view.paginate(1)
+            self.wait(lambda: not self.view.busy)
+        self.assertEqual(seen, {str(i) for i in range(1, 24)})
+        self.assertEqual(self.view.offset, 21)
+        self.view.paginate(-1)
+        self.wait(lambda: not self.view.busy)
+        self.assertEqual(self.view.offset, 14)
+
+    def test_series_seasons_episode_paging_and_shared_preferences(self):
+        self.view.switch('series')
+        self.wait(lambda: not self.view.busy)
+        self.view.open_detail(self.view.page['items'][0])
+        self.wait(lambda: not self.view.busy)
+        self.assertEqual(self.view.focus, 'episode-0')
+        self.view.paginate(1)
+        self.assertEqual(self.view.episode_offset, 5)
+        self.view.set_season(2)
+        self.assertEqual([e['id'] for e in self.view.episodes()], ['200'])
+        self.view.toggle_autoplay()
+        self.wait(lambda: not self.library.profile()['preferences']['autoplay_next'])
+        self.view.toggle_subtitles()
+        self.wait(lambda: self.library.profile()['preferences']['subtitle_language'] == 'off')
+
+    def test_watchlist_and_back_restore_remote_focus(self):
+        self.view.focus = 'item-0'
+        self.view.open_detail(self.view.page['items'][0])
+        self.wait(lambda: not self.view.busy)
+        self.view.save()
+        self.wait(lambda: len(self.view.library['saved']) == 1)
+        self.key('Escape')
+        self.assertIsNone(self.view.detail)
+        self.assertEqual(self.view.focus, 'item-0')
+        self.view.show_saved()
+        self.assertEqual(self.view.scope, 'saved')
+        self.assertTrue(any(b['key'] == 'item-0' for b in self.view.buttons))
+
+    def test_actual_playback_controls_and_next_countdown_cancel(self):
+        self.view.switch('series')
+        self.wait(lambda: not self.view.busy)
+        self.view.open_detail(self.view.page['items'][0])
+        self.wait(lambda: not self.view.busy)
+        episode = dict(self.view.episodes()[0], signature=self.signature)
+        self.tv.start_stream = Mock()
+        self.tv.player = Mock()
+        self.tv.player.events = queue.Queue()
+        self.tv.player.snapshot.return_value = {'time-pos':30, 'duration':2400, 'track-list':[dict(id=1, type='audio', lang='gos'), dict(id=2, type='audio', lang='eng', title='Original'), dict(id=3, type='sub', lang='nld')]}
+        self.view.start(episode)
+        self.wait(lambda: self.view.playing is not None)
+        self.assertFalse(self.view.visible)
+        self.view.player_event({'event':'file-loaded'})
+        self.tv.player.command.assert_any_call('set_property', 'aid', 2)
+        self.tv.player.command.assert_any_call('set_property', 'sid', 3)
+        self.key('Return')
+        self.tv.player.command.assert_any_call('cycle', 'pause')
+        self.key('Right')
+        self.tv.player.command.assert_any_call('seek', 15, 'relative')
+        self.key('Down'); self.key('Down'); self.key('Return')
+        self.assertEqual(self.view.modal['title'], 'Audiotaal')
+        self.assertEqual(len(self.view.modal['options']), 1)
+        self.key('Escape')
+        self.assertFalse(self.view.canvas.winfo_ismapped())
+        self.view.player_event({'event':'end-file', 'reason':'eof'})
+        self.assertTrue(self.view.visible)
+        self.assertIsNotNone(self.view.autoplay_at)
+        self.key('Escape')
+        self.assertIsNone(self.view.autoplay_at)
+        self.wait(lambda: not self.streams.external_accounts)
+        self.assertEqual(self.library.snapshot()['history'][0]['episode']['id'], '102')
+
+    def test_controls_fit_at_full_hd_and_720p(self):
+        for width, height in ((1920,1080), (1280,720)):
+            self.tv.root.attributes('-fullscreen', False)
+            self.tv.root.geometry(f'{width}x{height}')
+            self.pump(.1)
+            self.view.draw()
+            for b in self.view.buttons:
+                x,y,w,h = b['box']
+                self.assertGreaterEqual(x, 0)
+                self.assertLessEqual(x+w, 1920)
+                self.assertLessEqual(y+h, 1024)
+            self.assertTrue(self.view.canvas.winfo_ismapped())
+
+    def test_filter_picker_and_cancel_restore_focus(self):
+        self.view.focus = 'filters'
+        self.key('Return')
+        self.assertEqual(self.view.modal['title'], 'Filters')
+        self.key('Down'); self.key('Down'); self.key('Return')
+        self.assertEqual(self.view.modal['title'], 'Beoordeling')
+        self.key('Down'); self.key('Return')
+        self.wait(lambda: not self.view.busy)
+        self.assertEqual(self.view.options['min_rating'], '6')
+        self.assertEqual(self.view.focus, 'filters')
+        self.view.filters('category')
+        self.key('Escape')
+        self.assertEqual(self.view.focus, 'filters')

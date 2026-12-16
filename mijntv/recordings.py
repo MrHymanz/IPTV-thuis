@@ -38,6 +38,7 @@ class Recordings:
         self.process = None
         self.active = None
         self.archive_stop = None
+        self.native_vod = None
         self.manifest = None
         self.stopping = None
         if not store.setting('recording_directory'):
@@ -175,6 +176,27 @@ class Recordings:
             self.archive_stop = None
             if self.streams:
                 self.streams.release_account('tv-archive')
+
+    def reserve_native_vod(self, role, stop):
+        """Reserve a direct TV movie stream without disturbing a recording."""
+        from .account_health import usable
+        with self.lock, self.streams.lock:
+            if not usable(self.store, role):
+                raise ValueError('Dit kijkaccount is niet actief.')
+            key = self.streams.account_key(role)
+            if (self.retry_recording and self.retry_recording['slot'] == 'primary'
+                    and key == self.streams.account_key('primary')):
+                raise ValueError('Een opname op dit account wordt hersteld.')
+            if key in self.streams.occupied_accounts(include_probes=False):
+                raise ValueError('Dit kijkaccount is bezet door een opname of andere speler.')
+            self.streams.reserve_account('tv-vod', role)
+            self.native_vod = {'role': role, 'stop': stop}
+
+    def release_native_vod(self):
+        with self.lock:
+            self.native_vod = None
+            if self.streams:
+                self.streams.release_account('tv-vod')
 
     def stop_view(self):
         if self.streams:
@@ -457,6 +479,11 @@ class Recordings:
                 stop()
                 if self.streams:
                     self.streams.release_account('tv-archive')
+            native = getattr(self, 'native_vod', None)
+            if native and self.streams and self.streams.account_key(native['role']) == self.streams.account_key(source.get('account', 'primary')):
+                self.native_vod = None
+                native['stop']()
+                self.streams.release_account('tv-vod')
             address, _, raw_headers = source['url'].partition('|')
             if self.streams:
                 feed = self.streams.acquire(slot,channel,source,recording=True)

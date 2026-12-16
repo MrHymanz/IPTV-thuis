@@ -23,7 +23,7 @@ Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 EOF
   echo "Installing test dependencies using $mirror"
   if sudo timeout --kill-after=10s 90s apt-get "${apt_options[@]}" update; then
-    if sudo env DEBIAN_FRONTEND=noninteractive timeout --kill-after=10s 180s apt-get "${apt_options[@]}" install -y python3-tk python3-pil ffmpeg xvfb mpv; then
+    if sudo env DEBIAN_FRONTEND=noninteractive timeout --kill-after=10s 180s apt-get "${apt_options[@]}" install -y python3-tk python3-pil python3-pil.imagetk ffmpeg xvfb mpv; then
       exit 0
     fi
   fi

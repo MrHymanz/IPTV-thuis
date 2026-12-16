@@ -90,7 +90,7 @@ class Player:
                                 with self.status_lock:
                                     self.status[key] = message.get('data')
                                     self.status['_received'] = time.monotonic()
-                        if message.get('event') == 'property-change' and message.get('name') in ('time-pos', 'duration', 'pause'):
+                        if message.get('event') == 'property-change' and message.get('name') in ('time-pos', 'duration', 'pause', 'track-list'):
                             with self.status_lock:
                                 self.status[message['name']] = message.get('data')
                         if message.get('event') == 'start-file':

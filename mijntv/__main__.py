@@ -86,7 +86,7 @@ def main():
         try:
             from .tv import TV
             server.display.apply()
-            tv = TV(store, args.port, bootstrap, fullscreen=not args.windowed, recordings=server.recordings)
+            tv = TV(store, args.port, bootstrap, fullscreen=not args.windowed, recordings=server.recordings, services=server)
             # Complete the initial Tk mapping before starting background workers.
             tv.root.update()
         except ImportError:
@@ -112,7 +112,7 @@ def main():
                 if not tv.restart_requested:
                     break
                 server.display.apply()
-                tv = TV(store, args.port, bootstrap, fullscreen=not args.windowed, recordings=server.recordings)
+                tv = TV(store, args.port, bootstrap, fullscreen=not args.windowed, recordings=server.recordings, services=server)
                 tv.root.update()
     except KeyboardInterrupt:
         pass

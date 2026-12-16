@@ -25,7 +25,7 @@ BG, TILE, WHITE, MUTED, AMBER = '#0c1722', '#1c2c3a', '#f5f7fa', '#b6c7d4', '#ff
 
 
 class TV:
-    def __init__(self, store, port, bootstrap=None, fullscreen=True, recordings=None):
+    def __init__(self, store, port, bootstrap=None, fullscreen=True, recordings=None, services=None):
         self.store, self.port, self.bootstrap = store, port, bootstrap
         self.recordings = recordings
         self.primary_return = PrimaryReturn(recordings.streams) if recordings and recordings.streams else None
@@ -225,6 +225,8 @@ class TV:
         self.cast_ended = False
         self.cast_pairing_visible = False
         self.casting = YouTubeReceiver(self.root, Path(store.path).parent, self.cast_command, self.cast_notice)
+        from .discover_tv import DiscoverTV
+        self.discover = DiscoverTV(self, services)
         self.build_menu()
         self.root.bind('<Key>', self.key)
         self.root.bind('<KeyRelease>', self.release_seek)
@@ -530,7 +532,7 @@ class TV:
         title.configure(bg=self.menu_color)
         title.pack(anchor='w', padx=int(34*self.scale), pady=(int(32*self.scale), int(42*self.scale)))
         self.menu_buttons = []
-        for index in range(4 if getattr(getattr(self, 'casting', None), 'process', None) else 3):
+        for index in range(4):
             card = tk.Canvas(self.menu, bg=self.menu_color, height=int(100*self.scale),
                              highlightthickness=0, takefocus=False, cursor='hand2')
             card.pack(fill='x', padx=int(18*self.scale), pady=int(7*self.scale))
@@ -599,7 +601,7 @@ class TV:
                     card.create_rectangle(cx+col*scale-1.5*scale, cy+row*scale-1.5*scale,
                                           cx+col*scale+1.5*scale, cy+row*scale+1.5*scale,
                                           outline='', fill=color)
-        title = ('Zenders', 'Opnames', 'Terugkijken', 'YouTube cast')[index]
+        title = ('Zenders', 'Opnames', 'Terugkijken', 'Ontdekken')[index]
         card.create_text(80*scale, cy, text=title, anchor='w', justify='left',
                          fill=WHITE, font=('DejaVu Sans', int(23*scale)),
                          width=max(40, width-100*scale))
@@ -646,7 +648,7 @@ class TV:
             self.draw_menu_card(button, index)
         channel = self.channels[self.selected]['label'] if self.channels else 'Geen zender geselecteerd'
         self.menu_hint.configure(text='Voor de geselecteerde zender:\n' + channel
-                                 if self.menu_selected == 2 else 'YouTube op je telefoon:\ncast naar IPTV thuis.' if self.menu_selected == 3 else 'Opnames en terugkijken\nvanuit elke zender bereikbaar.',
+                                 if self.menu_selected == 2 else 'Films, series en YouTube\nop jouw moment.' if self.menu_selected == 3 else 'Opnames en terugkijken\nvanuit elke zender bereikbaar.',
                                  wraplength=int(290*self.scale))
 
     def menu_choose(self, index=None):
@@ -656,7 +658,7 @@ class TV:
         if self.menu_selected == 0:
             self.go_home()
         elif self.menu_selected == 3:
-            self.show_cast_pairing()
+            self.discover.show()
         else:
             self.open_panel('recordings' if self.menu_selected == 1 else 'guide')
 
@@ -1027,6 +1029,10 @@ class TV:
                 with self.recordings.lock:
                     self.recordings.reserve_archive(self.player.stop_and_wait)
                     self.player.play(url)
+            elif self.playing_recording == 'vod':
+                with self.recordings.lock:
+                    self.discover.native.verify()
+                    self.player.play(url)
             else:
                 self.player.play(url)
             if getattr(self, 'primary_return', None) and not self.playing_recording:
@@ -1038,6 +1044,9 @@ class TV:
             self.loading = True
         except ValueError as error:
             self.loading = False
+            if self.playing_recording == 'vod':
+                self.discover.stop(error=str(error))
+                return
             if self.recordings and isinstance(self.recordings.required_channel(),dict):
                 self.recording_recovery_needed=True
             self.show_error(str(error))
@@ -1059,6 +1068,11 @@ class TV:
         self.choose(available[i])
 
     def go_home(self):
+        discover = getattr(self, 'discover', None)
+        if discover:
+            if discover.playing:
+                discover.stop()
+            discover.hide()
         if getattr(self, 'primary_return', None): self.primary_return.cancel()
         self.close_programme_actions()
         self.playing_cast = False
@@ -1336,6 +1350,17 @@ class TV:
 
     def _poll_player(self):
         self.update_watch_clock()
+        discover = getattr(self, 'discover', None)
+        if discover and discover.playing:
+            if self.player:
+                while True:
+                    try:
+                        event = self.player.events.get_nowait()
+                    except queue.Empty:
+                        break
+                    if not discover.player_event(event):
+                        break
+            return
         required=self.recordings.required_channel() if self.recordings else None
         if (isinstance(required,dict) and required.get('stream_token') and self.watching and
                 not self.playing_recording and self.channels and
@@ -1625,6 +1650,14 @@ class TV:
         if getattr(self, 'cast_pairing_visible', False) and key in ('Escape','BackSpace','XF86Back','XF86Stop'):
             self.close_cast_pairing()
             return 'break'
+        discover = getattr(self, 'discover', None)
+        if discover and (discover.visible or discover.playing):
+            if key in ('XF86AudioRaiseVolume', 'XF86AudioLowerVolume', 'XF86AudioMute'):
+                self.change_volume({'XF86AudioRaiseVolume':5, 'XF86AudioLowerVolume':-5}.get(key))
+                return 'break'
+            handled = discover.key(event)
+            if handled:
+                return handled
         if getattr(self, 'programme_actions', None):
             if key in ('Escape', 'BackSpace', 'XF86Back', 'XF86Stop', 'Left'):
                 self.close_programme_actions()
@@ -1737,6 +1770,7 @@ class TV:
             self.root.mainloop()
         finally:
             if getattr(self, 'primary_return', None): self.primary_return.close()
+            if getattr(self, 'discover', None): self.discover.close()
             self.casting.close()
             self.logo_requests.put(None)
             if self.player:

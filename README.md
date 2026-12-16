@@ -39,7 +39,7 @@ Grote favorietenknoppen, de huidige en volgende uitzending en de vrije ruimte op
 
 ### Zijmenu
 
-Open met Menu vanuit elke zender. Het zijmenu heeft pictogrammen en een afgeronde, goudgele selectie voor Zenders, Opnames en Terugkijken. **Links** of **Terug** sluit het menu en bewaart de geselecteerde zender.
+Open met Menu vanuit elke zender. Het zijmenu heeft pictogrammen en een afgeronde, goudgele selectie voor Zenders, Opnames, Terugkijken en Ontdekken. **Links** of **Terug** sluit het menu en bewaart de geselecteerde zender.
 
 ![Tv-zijmenu met pictogrammen en goudgele selectie](docs/screenshots/tv-zijmenu-met-zenderlogos.png)
 
@@ -237,11 +237,21 @@ Als de favoriete livebron geen archief aanbiedt, zoekt de app een passende archi
 
 Bij opnemen via het kijkaccount heeft de opname voorrang. Archiefweergave is geblokkeerd zolang die opname loopt. Begint een geplande opname tijdens archiefweergave, dan stopt eerst de archiefstream zodat de recorder de providerverbinding kan gebruiken. Met een afzonderlijk opnameaccount kan de archiefweergave doorgaan. Een providerarchief is geen lokale opname: alleen zelf opgenomen bestanden blijven na het verlopen van het archief beschikbaar.
 
+## Films en series op de tv
+
+Kies **Menu → Ontdekken** (op een toetsenbord: **F2** of **O**). Films, Series en YouTube staan onder één zijmenuknop. De tv gebruikt dezelfde vrijgegeven categorieën, gecachte afbeeldingen, kijklijst en kijkvoortgang als de mobiele site, met voorlopig het gezamenlijke profiel **Thuis**. Een losse M3U zonder Xtream-login biedt geen filmbibliotheek.
+
+Met de pijltjes verplaats je de gouden selectie; OK/Enter opent een titel en Terug/Esc gaat één stap terug. Kies **Zoeken** om te typen en met Enter te zoeken, of gebruik het schermtoetsenbord met pijltjes en OK. Bron/categorie, alfabetisch, beste beoordeling en IMDb Top 250 (films) zijn beschikbaar. Onder **Filters** staan genre, jaar, minimale beoordeling en speelduur, voor zover de provider die metadata levert. Vorige/Volgende en Page Up/Down bladeren door het aanbod.
+
+Op de detailpagina kun je hervatten, opnieuw beginnen, de kijklijst wijzigen en andere beschikbare versies kiezen. Bij series kies je een seizoen en aflevering. De volgende aflevering start na tien seconden; kies **Annuleren** of druk Terug om dit tegen te houden. De standaard voor automatisch doorgaan en Nederlandse ondertitels wordt gedeeld met mobiel.
+
+Tijdens afspelen pauzeert OK; links/rechts spoelt vijftien seconden, of dertig seconden bij vasthouden. Met **↓** open je ondertiteling, audiotaal en eventueel de volgende aflevering. Op een toetsenbord werken ook **S** voor ondertitels en **A** voor audio. De oorspronkelijke audio krijgt voorrang wanneer de bron deze markeert; anders blijft de normale standaardtrack actief. Tracks met gesproken ondertiteling zijn uitgesloten. De tv speelt rechtstreeks via mpv, zonder mobiele transcoding. Het hoofdaccount heeft voorkeur; bij bezetting wordt alleen een betrouwbare match op een vrij backupaccount gebruikt. Een geplande opname op hetzelfde account stopt de film voordat de opname verbinding maakt.
+
 ## YouTube cast vanaf je telefoon
 
 De LibreELEC-tv-container bevat een YouTube-ontvanger met de naam **IPTV thuis**. Verbind je iPhone of Android-telefoon met hetzelfde lokale netwerk, open YouTube en kies **Cast → IPTV thuis**. Je telefoon bedient de video, pauze, afspeelpositie en het volume. De video speelt in de bestaande tv-app; lopende of geplande IPTV-opnames blijven behouden. **Terug** op de afstandsbediening stopt de video en opent het zenderoverzicht.
 
-Verschijnt de ontvanger niet automatisch? Kies op de tv **Menu → YouTube cast**. Voer de getoonde code in de YouTube-app in via **Instellingen → Koppelen met tv-code**. De code wordt vernieuwd zolang de ontvanger actief is; gebruik de code die de tv toont. De koppeling wordt lokaal in de gegevensmap bewaard.
+Verschijnt de ontvanger niet automatisch? Kies op de tv **Menu → Ontdekken → YouTube → Telefoon koppelen**. Voer de getoonde code in de YouTube-app in via **Instellingen → Koppelen met tv-code**. De code wordt vernieuwd zolang de ontvanger actief is; gebruik de code die de tv toont. De koppeling wordt lokaal in de gegevensmap bewaard.
 
 Dit is een YouTube-ontvanger via DIAL en YouTube Lounge, geen algemene Chromecast- of AirPlay-ontvanger. Andere apps zoals Netflix vallen hier niet onder. Video’s waarvoor YouTube aanmelding of aanvullende verificatie vereist kunnen niet altijd worden afgespeeld. De ontvanger controleert of de gekozen mediastream bereikbaar is en verzorgt de door YouTube gevraagde verificatie met een lokale tokenprovider. De integratie gebruikt [yt-cast-receiver](https://github.com/patrickkfkan/yt-cast-receiver) en yt-dlp; wijzigingen bij YouTube kunnen updates noodzakelijk maken. Het verschijnen en bedienen vanaf jouw specifieke telefoon vraagt een controle in de echte YouTube-app.
 

@@ -42,6 +42,7 @@ class NativeGuideTests(unittest.TestCase):
         self.pump(.4)
 
     def cleanup(self):
+        self.tv.discover.close()
         self.tv.logo_requests.put(None)
         if self.tv.player:
             self.tv.player.close()
@@ -151,6 +152,10 @@ class NativeGuideTests(unittest.TestCase):
         self.assertEqual(len(self.tv.menu_buttons),4)
         with patch.object(self.tv,'show_cast_pairing') as pair:
             self.key('Return')
+            self.assertTrue(self.tv.discover.visible)
+            self.key('Right'); self.key('Right'); self.key('Return')
+            self.assertEqual(self.tv.discover.kind, 'youtube')
+            self.key('Down'); self.key('Return')
             pair.assert_called_once_with()
         self.assertFalse(self.tv.menu_open)
         self.tv.casting.process=None
