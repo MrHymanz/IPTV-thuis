@@ -19,6 +19,24 @@ class StoreTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.store = Store(self.directory.name)
 
+    def test_explicit_alternatives_work_without_shared_epg_and_respect_blocks(self):
+        self.store.import_playlist('#EXTM3U\n'
+            '#EXTINF:-1 tvg-id="npo1.nl" group-title="NL",NPO 1\nhttps://example.test/1\n'
+            '#EXTINF:-1 tvg-id="" group-title="NL",NPO 1 HD\nhttps://example.test/2\n'
+            '#EXTINF:-1 tvg-id="NPO1.nl" group-title="Other",NPO 1 UHD\nhttps://example.test/3\n')
+        items = self.store.catalog()['items']
+        first = next(c for c in items if c['name']=='NPO 1')
+        others = [c for c in items if c['id']!=first['id']]
+        self.store.add_favorite(first['id'])
+        self.assertEqual(self.store.favorites()[0]['source_count'],1)
+        with self.store.connect() as db:
+            db.executemany('INSERT INTO favorite_backups VALUES (?,?)',[(first['id'],c['id']) for c in others])
+        self.assertEqual(self.store.favorites()[0]['source_count'],3)
+        self.store.block_source(others[0]['id'])
+        sources = self.store.favorites(playback=True)[0]['sources']
+        self.assertEqual(len(sources),2)
+        self.assertNotIn(others[0]['id'],[s['id'] for s in sources])
+
     def test_oversized_xtream_playlist_import_and_refresh_use_live_api(self):
         source='https://example.test/get.php?username=test&password=private'
         with patch('mijntv.store.fetch_playlist',side_effect=PlaylistTooLarge()), patch(

@@ -525,6 +525,9 @@ class Store:
             pins = {}
             for row in db.execute('SELECT favorite_id,channel_id FROM favorite_backups ORDER BY rowid'):
                 pins.setdefault(row['favorite_id'], []).append(row['channel_id'])
+            pinned_channels = {row['id']: dict(row) for row in db.execute('''
+                SELECT c.id,c.name,c.group_name,c.url,trim(c.tvg_id) AS epg_id
+                FROM favorite_backups p JOIN channels c ON c.id=p.channel_id''')}
             remembered = dict(db.execute('SELECT id,source_id FROM favorite_source').fetchall())
             blocked = {row[0] for row in db.execute('SELECT source_id FROM blocked_sources')}
             from .backup import BackupAccount
@@ -538,6 +541,10 @@ class Store:
                 preferred = pins.get(item['id'], [])
                 pool = {c['id']:c for c in candidates.get(item['epg_id'], [])}
                 pool.update(ziggo_sources.get(favorite_number(item), {}))
+                # Explicitly selected alternatives need not share an EPG ID.
+                # Some providers leave it empty or use another identifier.
+                pool.update({identifier: pinned_channels[identifier] for identifier in preferred
+                             if identifier in pinned_channels})
                 alternatives = [c for c in pool.values()
                                 if c['id'] != item['id'] and (c['group_name'] != item['group_name']
                                                              or c['id'] in preferred)]
