@@ -113,7 +113,7 @@ class DisplayTests(unittest.TestCase):
             self.skipTest('tkinter niet beschikbaar')
         self.display.native = False
         state = SimpleNamespace(store=self.store, display_settings=self.display.settings(),
-                                content=Mock(), root=Mock(), player=Mock(), check_display=Mock())
+                                content=Mock(), root=Mock(), player=Mock(), check_display=Mock(), apply_audio_output=Mock())
         self.display.save('auto', 0, overscan_x=21, overscan_y=12)
         TV.check_display(state)
         state.content.place_configure.assert_called_once_with(x=21, y=12, width=-42, height=-24)

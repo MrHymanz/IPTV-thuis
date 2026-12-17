@@ -13,7 +13,7 @@ De app draait zelfstandig met Tk en mpv onder X11. Voor Debian/Ubuntu is een Lin
 - [Beheer en gegevens](#beheer-en-gegevens)
 - [IPTV met losse inloggegevens](#iptv-met-losse-inloggegevens)
 - [HDMI-geluid op LibreELEC](#hdmi-geluid-op-libreelec)
-- [Beeldinstellingen](#beeldinstellingen)
+- [Beeld en geluid](#beeld-en-geluid)
 - [Programmagids](#programmagids-epg)
 - [Terugkijken op de tv](#terugkijken-op-de-tv)
 - [Updates voor meerdere mediacenter-pc’s](#updates-voor-meerdere-mediacenter-pcs)
@@ -161,7 +161,7 @@ Een USB 2,4GHz-ontvanger die zich als toetsenbord presenteert kan deze toetsen r
 
 ## Beheer en gegevens
 
-De beheerpagina is verdeeld in zeven openklapbare onderdelen: IPTV-gegevens, Backupaccount, Zenders en favorieten, Beeldinstellingen, Opnames, Opslag en Opnameaccount. Er staat één onderdeel tegelijk open; de browser onthoudt de laatst geopende sectie. Lange zender- en opnamelijsten hebben een eigen scrollvak. Bij het slepen van favorieten scrollt de lijst mee.
+De beheerpagina is verdeeld in zeven openklapbare onderdelen: IPTV-gegevens, Backupaccount, Zenders en favorieten, Beeld en geluid, Opnames, Opslag en Opnameaccount. Er staat één onderdeel tegelijk open; de browser onthoudt de laatst geopende sectie. Lange zender- en opnamelijsten hebben een eigen scrollvak. Bij het slepen van favorieten scrollt de lijst mee.
 
 De beheerbackend gebruikt alleen de Python-standaardbibliotheek. De tv-interface gebruikt Tk en Pillow voor zenderlogo’s; het Linux-installatiescript en de LibreELEC-tv-container installeren die onderdelen. Standaard staat alle configuratie in `~/.local/share/iptv-thuis/`, buiten de repository:
 
@@ -195,17 +195,19 @@ De provider moet deze Xtream Codes-playlistmethode ondersteunen. De velden worde
 
 De tv-container kiest automatisch het HDMI-audioapparaat waaraan ALSA de aangesloten televisie koppelt. Het nummer van de beeldconnector of een ELD-bestand hoeft niet gelijk te zijn aan het audiodevicenummer. De uitvoer gebruikt stereo PCM. Een handmatige keuze blijft mogelijk via `IPTV_AUDIO_DEVICE`, bijvoorbeeld `alsa/hdmi:CARD=HDMI,DEV=0`, bij het aanmaken van de container.
 
-## Beeldinstellingen
+## Beeld en geluid
 
-In het webbeheer onder **Beeldinstellingen** kies je automatisch, 720p, 1080p of 4K UHD (3840×2160). De zelfstandige X11-app biedt alleen resoluties aan die het aangesloten scherm meldt. Je kunt ook een ondersteunde verversingssnelheid kiezen; **Automatisch** volgt de schermvoorkeur. Op de AOpen DE7200 is 4K via deze HDMI-aansluiting maximaal 30 Hz. Opslaan stopt een lopende uitzending en heropent het zenderoverzicht binnen enkele seconden. De keuze blijft bewaard na herstart. Als een ander scherm de ingestelde resolutie niet ondersteunt, blijft het huidige beeld behouden.
+In het webbeheer onder **Beeld en geluid** kies je automatisch, 720p, 1080p of 4K UHD (3840×2160). De zelfstandige X11-app biedt alleen resoluties aan die het aangesloten scherm meldt. Je kunt ook een ondersteunde verversingssnelheid kiezen; **Automatisch** volgt de schermvoorkeur. Op de AOpen DE7200 is 4K via deze HDMI-aansluiting maximaal 30 Hz. Opslaan stopt een lopende uitzending en heropent het zenderoverzicht binnen enkele seconden. De keuze blijft bewaard na herstart. Als een ander scherm de ingestelde resolutie niet ondersteunt, blijft het huidige beeld behouden.
 
 **Overscan live afstellen** biedt aparte horizontale en verticale marges van 0–200 schermpixels per rand. Wijzigingen worden automatisch opgeslagen en binnen ongeveer een halve seconde toegepast door de tv-app die dezelfde gegevensmap gebruikt, zonder de stream te stoppen. De pixelmarges komen bovenop de procentuele marge en gelden voor video en interface. De nulstelknop zet alleen de pixelmarges terug.
 
 Met **Beeldmarge** (0–10% aan elke rand) plaats je de hele interface en video verder van de tv-randen. Dit helpt bij overscan. De tv-instelling voor volledig beeld, vaak ‘Just Scan’, ‘Screen Fit’ of ‘1:1’, kan de afgesneden randen ook verhelpen. De Docker-browserpreview verandert geen HDMI-resolutie: instellingen daar gelden voor een zelfstandige app die dezelfde gegevensmap gebruikt. Voor LibreELEC stel je dit in op de beheerpagina van de mediacenter-pc zelf.
 
-In Beeldinstellingen kies je automatische hardwaredecodering of softwaredecodering en kun je de kleine FPS-teller linksboven aan- of uitzetten. Deze voorkeuren worden opgeslagen en gelden ook na herstarten. De teller toont de geschatte videoframerate uit de videotimestamps, de schermfrequentie in Hz en het cumulatieve aantal door de uitvoer overgeslagen frames sinds het laden van de stream. De videoframerate is geen directe meting van het aantal fysiek getoonde frames.
+In Beeld en geluid kies je automatische hardwaredecodering of softwaredecodering en kun je de kleine FPS-teller linksboven aan- of uitzetten. Deze voorkeuren worden opgeslagen en gelden ook na herstarten. De teller toont de geschatte videoframerate uit de videotimestamps, de schermfrequentie in Hz en het cumulatieve aantal door de uitvoer overgeslagen frames sinds het laden van de stream. De videoframerate is geen directe meting van het aantal fysiek getoonde frames.
 
 Beeldinstellingen bewaren ook de verversingssnelheid (Hz). Kies bijvoorbeeld 1080p met 50 Hz voor video van 25/50 fps. Alleen combinaties die het aangesloten scherm aanbiedt zijn selecteerbaar. Bij een vaste Hz kies je een vaste resolutie; Automatisch volgt de voorkeur van het scherm. Een na herstart niet meer ondersteunde combinatie laat het bestaande schermsignaal behouden en geeft een melding in beheer.
+
+Via **Beeld en geluid → Geluidsuitgang** kies je op elke pc afzonderlijk voor automatisch, HDMI/DisplayPort, analoog/AUX of een aanwezige USB-geluidskaart. De lijst toont de echte aansluitingen en waar mogelijk de naam van het aangesloten scherm. De keuze wordt lokaal bewaard en op de tv-speler toegepast zonder de video of een opname te stoppen. Gebruik **Uitgangen vernieuwen** nadat je audioapparatuur aansluit of verwijdert.
 
 ## Programmagids (EPG)
 
@@ -236,8 +238,6 @@ De app gebruikt de opgeslagen Xtream Codes-inloggegevens voor het providerarchie
 Als de favoriete livebron geen archief aanbiedt, zoekt de app een passende archiefvariant van die zender. De opgeslagen voorkeur voor live kijken blijft behouden. Programmagegevens worden op de achtergrond opgehaald en lokaal bewaard; bij een providerstoring blijven beschikbare opgeslagen gegevens en de lokale EPG bruikbaar. Ontbrekende omschrijvingen blokkeren de bediening niet. De gids Terugkijken toont tijden in de Nederlandse tijdzone (`Europe/Amsterdam`).
 
 Bij opnemen via het kijkaccount heeft de opname voorrang. Archiefweergave is geblokkeerd zolang die opname loopt. Begint een geplande opname tijdens archiefweergave, dan stopt eerst de archiefstream zodat de recorder de providerverbinding kan gebruiken. Met een afzonderlijk opnameaccount kan de archiefweergave doorgaan. Een providerarchief is geen lokale opname: alleen zelf opgenomen bestanden blijven na het verlopen van het archief beschikbaar.
-
-Via **Beeld en geluid → Geluidsuitgang** kies je op elke pc afzonderlijk voor automatisch, HDMI/DisplayPort, analoog/AUX of een aanwezige USB-geluidskaart. De lijst toont de echte aansluitingen en waar mogelijk de naam van het aangesloten scherm. De keuze wordt lokaal bewaard en op de tv-speler toegepast zonder de video of een opname te stoppen. Gebruik **Uitgangen vernieuwen** nadat je audioapparatuur aansluit of verwijdert.
 
 ## Films en series op de tv
 
