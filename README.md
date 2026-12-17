@@ -237,6 +237,8 @@ Als de favoriete livebron geen archief aanbiedt, zoekt de app een passende archi
 
 Bij opnemen via het kijkaccount heeft de opname voorrang. Archiefweergave is geblokkeerd zolang die opname loopt. Begint een geplande opname tijdens archiefweergave, dan stopt eerst de archiefstream zodat de recorder de providerverbinding kan gebruiken. Met een afzonderlijk opnameaccount kan de archiefweergave doorgaan. Een providerarchief is geen lokale opname: alleen zelf opgenomen bestanden blijven na het verlopen van het archief beschikbaar.
 
+Via **Beeld en geluid → Geluidsuitgang** kies je op elke pc afzonderlijk voor automatisch, HDMI/DisplayPort, analoog/AUX of een aanwezige USB-geluidskaart. De lijst toont de echte aansluitingen en waar mogelijk de naam van het aangesloten scherm. De keuze wordt lokaal bewaard en op de tv-speler toegepast zonder de video of een opname te stoppen. Gebruik **Uitgangen vernieuwen** nadat je audioapparatuur aansluit of verwijdert.
+
 ## Films en series op de tv
 
 Kies **Menu → Ontdekken** (op een toetsenbord: **F2** of **O**). Films, Series en YouTube staan onder één zijmenuknop. De tv gebruikt dezelfde vrijgegeven categorieën, gecachte afbeeldingen, kijklijst en kijkvoortgang als de mobiele site, met voorlopig het gezamenlijke profiel **Thuis**. Een losse M3U zonder Xtream-login biedt geen filmbibliotheek.

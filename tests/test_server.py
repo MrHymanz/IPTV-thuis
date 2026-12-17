@@ -402,6 +402,20 @@ class ServerTests(unittest.TestCase):
             fetch.assert_not_called()
         self.assertEqual(self.store.catalog()['total'],1)
 
+    def test_audio_output_requires_login_and_only_accepts_hardware_choices(self):
+        devices=[{'id':'alsa/plughw:CARD=PCH,DEV=0','label':'Analoog / AUX','available':True,'connected':True}]
+        with patch('mijntv.audio.audio_outputs',return_value=devices):
+            self.assertEqual(self.request('GET','/api/audio',auth=False)[0],401)
+            status,payload=self.request('GET','/api/audio')
+            self.assertEqual(status,200)
+            self.assertEqual(json.loads(payload)['selected'],'auto')
+            body={'device':devices[0]['id']}
+            self.assertEqual(self.request('POST','/api/audio',body,custom=False)[0],403)
+            self.assertEqual(self.request('POST','/api/audio',body)[0],200)
+            self.assertEqual(self.store.setting('audio_device'),devices[0]['id'])
+            self.assertEqual(self.request('POST','/api/audio',{'device':'bad'})[0],400)
+            self.assertEqual(self.store.setting('audio_device'),devices[0]['id'])
+
     def test_display_settings_require_login_and_validate_values(self):
         self.assertEqual(self.request('GET', '/api/display', auth=False)[0], 401)
         body = {'resolution':'3840x2160','margin':3,'decoder':'software','show_fps':False,'refresh_rate':'30'}

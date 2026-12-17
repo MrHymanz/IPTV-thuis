@@ -38,6 +38,7 @@ class Player:
         self.monitor_stop = threading.Event()
         self.directory = tempfile.TemporaryDirectory(prefix='iptv-')
         self.socket_path = os.path.join(self.directory.name, 'mpv.sock')
+        self.audio_output = 'auto'
         audio = []
         device = audio_device()
         if device:
@@ -140,6 +141,10 @@ class Player:
                 t.get('type') == 'audio' and t.get('selected') and spoken_audio(t) for t in tracks)):
             self.audio_choice = identifier
             self.command('set_property', 'aid', identifier)
+
+    def set_audio_output(self, selected, resolved):
+        self.command('set_property', 'audio-device', resolved)
+        self.audio_output = selected
 
     def command(self, *args, request_id=None):
         with self.lock:

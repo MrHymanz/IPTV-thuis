@@ -143,6 +143,25 @@ $('prev').onclick = () => { offset = Math.max(0,offset-100); search().catch(e =>
 $('next').onclick = () => { offset += 100; search().catch(e => message(e.message,true)); };
 load().catch(e => message(e.message, true));
 
+async function loadAudio() {
+  const audio = await api('/api/audio');
+  const select = $('audio-device');
+  select.replaceChildren(...audio.devices.map(device => {
+    const option = document.createElement('option');
+    option.value = device.id;
+    option.textContent = device.label;
+    option.disabled = !device.available;
+    return option;
+  }));
+  select.value = audio.selected;
+  $('audio-status').textContent = audio.devices.some(d => d.id === audio.selected && !d.available) ? 'De opgeslagen uitgang is niet aangesloten. Kies een beschikbare uitgang.' : 'Geldt voor live-tv, films, series en opnames op deze pc. Beeld en opnames blijven doorlopen bij het wisselen.';
+}
+$('audio-refresh').onclick = () => loadAudio().catch(error => message(error.message, true));
+$('audio-form').onsubmit = event => {
+  event.preventDefault();
+  mutate('/api/audio', {device:$('audio-device').value}, result => result.native ? 'Geluidsuitgang opgeslagen en toegepast op de tv-speler.' : 'Geluidsuitgang opgeslagen voor de tv-app op deze pc.');
+};
+
 async function loadDisplay() {
   const display = await api('/api/display');
   $('display-resolution').value = display.resolution;
@@ -162,6 +181,7 @@ async function loadDisplay() {
   $('display-decoder').value = display.decoder;
   $('display-show-fps').checked = display.show_fps;
   $('display-status').textContent = display.error || (display.native ? `Actief tv-signaal: ${display.current || 'onbekend'}${display.current_rate ? ' bij ' + display.current_rate + ' Hz' : ''}.` : 'Deze instantie draait alleen webbeheer. De instelling geldt voor de zelfstandige tv-app die dezelfde gegevensmap gebruikt; de browserresolutie blijft door je scherm bepaald.');
+  await loadAudio();
 }
 $('display-form').onsubmit = event => {
   event.preventDefault();

@@ -15,6 +15,7 @@ from .backup import BackupAccount
 from .logos import LogoCache
 from .epg import EPG
 from .display import Display
+from .audio import Audio
 from .recordings import Recordings
 from .streams import StreamHub
 from .mobile import MobilePlayback
@@ -244,6 +245,8 @@ class Handler(BaseHTTPRequestHandler):
                             break
                         self.wfile.write(chunk)
                         remaining -= len(chunk)
+            elif parts.path == '/api/audio':
+                self.reply(200, Audio(store).status())
             elif parts.path == '/api/display':
                 self.reply(200, self.server.display.status())
             elif parts.path == '/api/status':
@@ -376,6 +379,9 @@ class Handler(BaseHTTPRequestHandler):
                 current = self.server.display.settings()
                 self.server.display.save(current['resolution'], current['margin'],
                                          overscan_x=data['overscan_x'], overscan_y=data['overscan_y'])
+                result['native'] = self.server.display.native
+            elif path == '/api/audio':
+                Audio(store).save(data.get('device'))
                 result['native'] = self.server.display.native
             elif path == '/api/display':
                 self.server.display.save(data['resolution'], data['margin'], data.get('decoder'), data.get('show_fps'), data.get('refresh_rate'))

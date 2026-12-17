@@ -269,7 +269,17 @@ class TV:
             self.fps_label.place_forget()
         self.root.after(1000, self.update_fps)
 
+    def apply_audio_output(self):
+        if self.player:
+            selected = self.store.setting('audio_device', 'auto')
+            if selected != getattr(self.player, 'audio_output', 'auto'):
+                try:
+                    self.player.set_audio_output(selected, self.store.setting('audio_device_resolved', selected))
+                except RuntimeError:
+                    pass  # The next player will use the saved output.
+
     def check_display(self):
+        self.apply_audio_output()
         settings = Display(self.store).settings()
         if any(settings.get(k, 0) != self.display_settings.get(k, 0) for k in ('overscan_x', 'overscan_y')):
             self.content.place_configure(x=settings['overscan_x'], y=settings['overscan_y'],
@@ -1076,6 +1086,7 @@ class TV:
                 self.tried_sources.add(source.get('id'))
                 channel = source
             self.source_attempt_serial=getattr(self,'source_attempt_serial',0)+1
+            self.apply_audio_output()
             self.player.watchdog_enabled = not self.playing_recording
             logging.getLogger('mijntv.stream').info('stream_start channel_index=%s', self.selected)
             stage = 'stream_prepare'
