@@ -17,6 +17,7 @@ from .tv_state import TVState
 from .logos import LogoCache
 from .recovery import SourceRecovery, retry_interval, buffered_audio_stall
 from .failback import PrimaryReturn
+from .buffering import BufferHealth
 from .network import local_admin_urls
 from .display import Display
 from .catchup import phase
@@ -994,6 +995,8 @@ class TV:
         self.render()
 
     def choose(self, index):
+        monitor = getattr(self, 'buffer_health', None)
+        if monitor is not None: monitor.new_session(time.monotonic())
         self.player_start_failures = 0
         self.restore_pending = False
         if getattr(self, 'primary_return', None): self.primary_return.cancel()
@@ -1174,6 +1177,8 @@ class TV:
         self.choose(available[i])
 
     def go_home(self):
+        monitor = getattr(self, 'buffer_health', None)
+        if monitor is not None: monitor.new_session(time.monotonic())
         self.player_start_failures = 0
         self.restore_pending = False
         discover = getattr(self, 'discover', None)
@@ -1293,6 +1298,9 @@ class TV:
                    and snapshot.get('paused-for-cache') is False
                    and (snapshot.get('aid') is None or snapshot.get('aid') is False or
                         (snapshot.get('current-ao') and snapshot.get('audio-out-params/samplerate'))))
+        cache = snapshot.get('demuxer-cache-state') or {}
+        healthy = healthy and cache.get('underrun') is not True
+        monitor = getattr(self, 'buffer_health', None)
         previous = getattr(self, 'source_health', None)
         self.source_health = position if healthy else None
         if not healthy:
@@ -1300,7 +1308,8 @@ class TV:
         elif getattr(self, 'source_healthy_since', None) is None:
             self.source_healthy_since = now
         if (healthy and previous is not None and position > previous + 1
-                and now-self.source_healthy_since >= 30):
+                and now-self.source_healthy_since >= 30
+                and (monitor is None or monitor.can_remember(now))):
             channel = self.channels[self.selected]
             source_id = self.active_source_id
             if getattr(self, 'remembered_source', None) != (channel['id'], source_id):
@@ -1321,7 +1330,8 @@ class TV:
         manager = getattr(self, 'primary_return', None)
         if not manager: return
         if (not self.watching or self.playing_recording or getattr(self, 'playing_catchup', None)
-                or getattr(self, 'playing_cast', False) or self.loading or self.recovery_pending
+                or getattr(self, 'playing_cast', False) or self.loading
+                or (self.recovery_pending and self.recovery_pending[0] not in ('buffering','buffer_budget'))
                 or self.pending_zap or not self.channels
                 or (self.recordings and self.recordings.required_channel())):
             manager.cancel()
@@ -1336,6 +1346,8 @@ class TV:
             candidate = manager.poll(channel, sources, self.active_source_id, time.monotonic())
             if candidate:
                 logging.getLogger('mijntv.stream').info('stream_primary_return source_id=%s', candidate['id'])
+                monitor = getattr(self, 'buffer_health', None)
+                if monitor is not None: monitor.new_session(time.monotonic())
                 self.active_source_id = candidate['id']
                 self.start_stream(channel)
 
@@ -1441,10 +1453,28 @@ class TV:
         alternative=(candidates[0] if candidates else None) if reason == 'spoken_subtitles' else next(
             (s for s in candidates if s.get('account','primary')!=active.get('account','primary')),
             candidates[0] if candidates else None)
+        buffer_rescue = False
+        if reason in ('buffering', 'buffer_budget'):
+            role = active.get('account', 'primary')
+            monitor = getattr(self, 'buffer_health', None)
+            force_backup = reason == 'buffer_budget' or (monitor is not None and monitor.backup_due(now))
+            primary = [s for s in untried if s.get('account', 'primary') == 'primary']
+            backups = [s for s in ready if s.get('account', 'primary') == 'backup' and s.get('id') != active_id]
+            # Keep one shared minute, including startup of the trial source.
+            # Reserve the final global recovery attempt for a backup account.
+            alternative = (primary[0] if role == 'primary' and not force_backup and primary
+                           and len(self.recovery_attempts) < 6 else backups[0] if backups else None)
+            if alternative is None:
+                self.defer_recovery('buffer_budget' if role == 'primary' else reason, snapshot, now+60)
+                self.show_error('Buffertekort vastgesteld. Er is nu geen andere vrije bron beschikbaar.')
+                return
         other_account=alternative and alternative.get('account','primary')!=active.get('account','primary')
+        if reason in ('buffering', 'buffer_budget'):
+            buffer_rescue = bool(other_account and active.get('account','primary') == 'primary'
+                                 and not getattr(monitor, 'backup_attempted', False))
         # A fresh second account may rescue an exhausted variant budget, but the
         # global eight-attempt limit still bounds repeated provider failures.
-        if len(self.recovery_attempts)>=8 or (len(self.recovery_attempts)>=max(3,min(8,len(sources))) and not other_account):
+        if (len(self.recovery_attempts)>=8 and not buffer_rescue) or (len(self.recovery_attempts)>=max(3,min(8,len(sources))) and not other_account):
             due=max(now+60,self.recovery_attempts[0]+600) if self.recovery_attempts else now+60
             self.defer_recovery(reason,snapshot,due)
             self.show_error('De uitzending blijft onderbroken. Kies een andere zender of wacht op de volgende herstelpoging.')
@@ -1460,9 +1490,69 @@ class TV:
         log.info('stream_reopen attempt=%s', len(self.recovery_attempts))
         self.show_error('Uitzending onderbroken. Verbinding wordt hersteld…')
         if self.player:
-            self.player.close()
-            self.player = None
+            if reason in ('buffering','buffer_budget'):
+                # Release the old connection, but keep a responsive renderer.
+                self.player.stop_and_wait()
+                if self.player.process.poll() is not None:
+                    self.player = None
+            else:
+                self.player.close()
+                self.player = None
         self.start_stream(self.channels[self.selected])
+
+    def check_buffer_health(self, pinned=False):
+        if (not self.watching or self.playing_recording or getattr(self, 'playing_catchup', None)
+                or getattr(self, 'playing_cast', False) or not self.channels):
+            return False
+        channel = self.channels[self.selected]
+        source = next((s for s in channel.get('sources', []) if s.get('id') == getattr(self, 'active_source_id', None)), None)
+        if not source: return False
+        monitor = getattr(self, 'buffer_health', None)
+        now = time.monotonic()
+        if not self.player or getattr(self, 'pending_zap', None):
+            # MPV initialization must not silently restart the recovery minute.
+            if (monitor is not None and monitor.key and monitor.key[0] == channel['id']
+                    and monitor.backup_due(now) and not monitor.budget_reported
+                    and source.get('account','primary') == 'primary' and not pinned):
+                monitor.budget_reported = True
+                self.recover_stream('buffer_budget')
+                changed = self.active_source_id != source['id']
+                if changed: monitor.backup_attempted = True
+                return changed
+            return False
+        if monitor is None:
+            monitor = self.buffer_health = BufferHealth()
+        if getattr(monitor, 'pinned', False) and not pinned:
+            monitor.reported = monitor.budget_reported = False
+        monitor.pinned = pinned
+        snapshot = self.player.snapshot()
+        action = monitor.observe(channel['id'], source, getattr(self, 'source_attempt_serial', 0), snapshot,
+                                 now, loading=getattr(self, 'loading', False))
+        if (snapshot.get('pause') is True and self.recovery_pending
+                and self.recovery_pending[0] in ('buffering','buffer_budget')):
+            self.recovery_pending = None
+        if (getattr(monitor, 'improved', False) and self.recovery_pending
+                and self.recovery_pending[0] in ('buffering','buffer_budget')):
+            self.recovery_pending = None
+            monitor.reported = monitor.budget_reported = False
+        changed = False
+        if action and not pinned and (not self.recovery_pending or action == 'backup'):
+            context = monitor.key
+            self.recover_stream('buffer_budget' if action == 'backup' else 'buffering', snapshot)
+            changed = self.active_source_id != source['id']
+            if changed:
+                monitor.switched(context, now)
+                if any(s.get('id') == self.active_source_id and s.get('account') == 'backup' for s in channel.get('sources', [])):
+                    monitor.backup_attempted = True
+        from .reliability import account_key
+        for report in monitor.drain():
+            role = report.pop('account')
+            channel_id = report.pop('channel_id')
+            source_id = report.pop('source_id')
+            logging.getLogger('mijntv.stream').info(
+                'stream_buffer_health account=%s account_key=%s channel_id=%s source_id=%s metrics=%s',
+                role, account_key(self.store, role), channel_id, source_id, report)
+        return changed
 
     def poll_player(self):
         try:
@@ -1509,6 +1599,9 @@ class TV:
             self.open_panel('guide')
             self.show_error('Terugkijken gestopt: een geplande opname is gestart.')
             self.root.after(5000, self.error.place_forget)
+        if (self.recovery_pending and self.recovery_pending[0] in ('buffering','buffer_budget')
+                and self.player and self.player.snapshot().get('pause') is True):
+            self.recovery_pending = None
         if self.recovery_pending and self.watching:
             due=getattr(self,'recovery_due',None)
             if due is None:
@@ -1518,6 +1611,8 @@ class TV:
                 reason,snapshot=self.recovery_pending
                 self.recovery_pending=None
                 self.recover_stream(reason,snapshot)
+        if self.check_buffer_health(pinned=isinstance(required, dict)):
+            return
         if self.player:
             if (self.watching and not self.playing_recording and not getattr(self, 'playing_catchup', None)
                     and not getattr(self, 'playing_cast', False) and time.monotonic()-self.last_stream_sample >= 15):

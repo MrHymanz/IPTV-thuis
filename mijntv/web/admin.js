@@ -350,8 +350,18 @@ async function loadAccountQuality() {
       const row=body.insertRow();for(const value of values){const td=row.insertCell();td.textContent=value;}
     }
     $('account-quality').replaceChildren(table);
-    $('quality-status').textContent=result.accounts.length?'Periode vanaf '+result.since+'. '+(result.updated?'Bijgewerkt: '+new Date(result.updated).toLocaleString('nl-NL')+'. ':'')+(result.import_error?'De laatste logimport is mislukt; bestaande metingen blijven zichtbaar.':'Automatisch ongeveer elke minuut bijgewerkt.'):'Nog geen metingen beschikbaar. De eerste logimport kan even duren.';
+    $('quality-status').textContent=(result.accounts.length||(result.sources||[]).length)?'Periode vanaf '+result.since+'. '+(result.updated?'Bijgewerkt: '+new Date(result.updated).toLocaleString('nl-NL')+'. ':'')+(result.import_error?'De laatste logimport is mislukt; bestaande metingen blijven zichtbaar.':'Automatisch ongeveer elke minuut bijgewerkt.'):'Nog geen metingen beschikbaar. De eerste logimport kan even duren.';
     $('quality-note').textContent=result.note;
+    const sources=document.createElement('table');
+    const sourceHead=sources.createTHead().insertRow();
+    for(const text of ['Zender','Bron','Account','Kijktijd','Bufferen','Tekorten','Omschakelingen']){const th=document.createElement('th');th.textContent=text;sourceHead.append(th);}
+    const sourceBody=sources.createTBody();
+    for(const source of result.sources||[]){
+      const row=sourceBody.insertRow();
+      for(const value of [source.channel,source.source+' · '+source.group,source.account==='primary'?'Hoofdaccount':source.account==='backup'?'Backupaccount':'Eerder account',number(source.watch_seconds/60)+' min',number(source.buffer_seconds)+' sec ('+number(source.buffer_percent)+'%)',number(source.underruns),number(source.switches)]){const td=row.insertCell();td.textContent=value;}
+    }
+    $('source-quality').replaceChildren(sources);
+
   }catch(error){$('quality-status').textContent=error.message;}
 }
 $('quality-refresh').onclick=loadAccountQuality;

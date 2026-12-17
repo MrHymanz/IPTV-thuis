@@ -146,6 +146,94 @@ class RecoveryTests(unittest.TestCase):
         self.recover(160)
         self.assertEqual(self.tv.active_source_id,'third')
 
+    def test_five_buffering_primary_sources_escalate_within_one_shared_minute(self):
+        from mijntv.buffering import BufferHealth
+        from test_buffering import snapshot
+        tv=self.tv;tv.active_source_id='a';tv.tried_sources={'a'}
+        tv.channels=[{'id':'favorite','sources':[{'id':i,'account':'primary'} for i in 'abcde']+[{'id':'backup:one','account':'backup'}]}]
+        tv.buffer_health=BufferHealth();tv.source_attempt_serial=0
+        tv.pending_zap=None;tv.loading=False
+        def start(channel):
+            tv.source_attempt_serial+=1
+            tv.tried_sources.add(tv.active_source_id)
+            tv.player=Mock()
+        tv.start_stream.side_effect=start
+        for tick in range(125):
+            now=tick/2
+            tv.player.snapshot.return_value=snapshot(now,True)
+            with patch('mijntv.tv.time.monotonic',return_value=now),patch('mijntv.tv.logging.getLogger'):
+                tv.check_buffer_health()
+            if tv.active_source_id=='backup:one':
+                self.assertLessEqual(now,61)
+                self.assertNotIn('e',tv.tried_sources)
+                return
+        self.fail('Five primary variants extended the one-minute budget')
+
+    def test_buffering_tries_primary_variant_before_backup_within_shared_budget(self):
+        from types import SimpleNamespace
+        tv=self.tv
+        tv.channels=[{'id':'favorite','sources':[{'id':'a','account':'primary'},{'id':'b','account':'primary'},{'id':'c','account':'primary'},{'id':'backup:one','account':'backup'}]}]
+        tv.active_source_id='a';tv.tried_sources={'a'}
+        tv.buffer_health=SimpleNamespace(backup_due=lambda now:now>=160,backup_attempted=False)
+        with patch('mijntv.tv.time.monotonic',return_value=120):tv.recover_stream('buffering')
+        self.assertEqual(tv.active_source_id,'b')
+        tv.tried_sources.add('b')
+        with patch('mijntv.tv.time.monotonic',return_value=140):tv.recover_stream('buffering')
+        self.assertEqual(tv.active_source_id,'c')
+        tv.tried_sources.add('c')
+        tv.recovery_attempts.append(159)
+        with patch('mijntv.tv.time.monotonic',return_value=160):tv.recover_stream('buffer_budget')
+        self.assertEqual(tv.active_source_id,'backup:one')
+        self.assertIsNone(tv.recovery_pending)
+
+    def test_buffer_budget_does_not_spend_another_minute_on_unchecked_primary_sources(self):
+        from types import SimpleNamespace
+        tv=self.tv;tv.active_source_id='a';tv.tried_sources={'a'}
+        tv.channels=[{'id':'favorite','sources':[{'id':i,'account':'primary'} for i in 'abcde']+[{'id':'backup:x','account':'backup'}]}]
+        tv.buffer_health=SimpleNamespace(backup_due=lambda now:True,backup_attempted=False)
+        tv.recovery_attempts=list(range(0,480,60))
+        with patch('mijntv.tv.time.monotonic',return_value=500):tv.recover_stream('buffer_budget')
+        self.assertEqual(tv.active_source_id,'backup:x')
+
+    def test_buffer_source_switch_reuses_responsive_player(self):
+        tv=self.tv;tv.active_source_id='a';tv.tried_sources={'a'}
+        tv.channels=[{'id':'favorite','sources':[{'id':'a'},{'id':'b'}]}]
+        player=tv.player;player.process.poll.return_value=None
+        with patch('mijntv.tv.time.monotonic',return_value=100):tv.recover_stream('buffering')
+        player.stop_and_wait.assert_called_once()
+        player.close.assert_not_called()
+        self.assertIs(tv.player,player)
+        self.assertEqual(tv.active_source_id,'b')
+
+    def test_unavailable_backup_keeps_current_stream_instead_of_testing_every_primary(self):
+        tv=self.tv;tv.active_source_id='a';tv.tried_sources={'a'}
+        tv.channels=[{'id':'favorite','sources':[{'id':'a','account':'primary'},{'id':'b','account':'primary'}]}]
+        with patch('mijntv.tv.time.monotonic',return_value=100):tv.recover_stream('buffer_budget')
+        self.assertEqual(tv.active_source_id,'a')
+        tv.start_stream.assert_not_called()
+        self.assertEqual(tv.recovery_pending[0],'buffer_budget')
+
+    def test_player_initialization_cannot_extend_the_recovery_minute(self):
+        from types import SimpleNamespace
+        tv=self.tv;tv.active_source_id='trial';tv.player=None;tv.pending_zap='initializing'
+        tv.channels=[{'id':'favorite','sources':[{'id':'trial','account':'primary'},{'id':'backup:one','account':'backup'}]}]
+        tv.buffer_health=SimpleNamespace(key=('favorite','old',0,'primary'),backup_due=lambda now:now>=60,
+                                         budget_reported=False,backup_attempted=False)
+        with patch('mijntv.tv.time.monotonic',return_value=60):
+            self.assertTrue(tv.check_buffer_health())
+        self.assertEqual(tv.active_source_id,'backup:one')
+        self.assertTrue(tv.buffer_health.backup_attempted)
+
+    def test_underflowing_source_is_not_remembered_as_healthy(self):
+        tv=self.tv;tv.active_source_id='a'
+        tv.channels=[{'id':'favorite','sources':[{'id':'a'}]}]
+        for now in (0,15,30,45):
+            snapshot={'time-pos':now,'video-black':False,'video-checked-at':now,'pause':False,
+                      'core-idle':False,'seeking':False,'paused-for-cache':False,'aid':None,
+                      'demuxer-cache-state':{'underrun':True,'cache-duration':0}}
+            with patch('mijntv.tv.time.monotonic',return_value=now):tv.remember_healthy_source(snapshot)
+        tv.store.remember_source.assert_not_called()
+
     def test_other_account_is_tried_before_same_provider_variants(self):
         self.tv.channels[0]['sources'] = [
             {'id':'primary','url':'one','account':'primary'},

@@ -110,10 +110,12 @@ class PrimaryReturn:
 
     def started(self, channel, source, now):
         key = (channel['id'], source['id']) if source.get('account', 'primary') == 'backup' else None
+        same_backup_session = bool(key and self.key and key[0] == self.key[0])
         self.cancel()
         if key != self.key:
             self.key = key
-            self.due = now+INTERVAL if key else None
+            if not same_backup_session:
+                self.due = now+INTERVAL if key else None
 
     def poll(self, channel, sources, active_id, now):
         if self.key != (channel['id'], active_id):

@@ -65,6 +65,11 @@ class PrimaryReturnTests(unittest.TestCase):
         self.manager.started(self.channel,self.primary,300)
         self.assertIsNone(self.manager.due)
 
+    def test_changing_backup_variant_does_not_restart_the_hourly_primary_timer(self):
+        self.manager.started(self.channel,{'id':'other-backup','account':'backup'},1200)
+        self.assertEqual(self.manager.due,3700)
+        self.assertEqual(self.manager.key,('one','other-backup'))
+
     def test_probe_does_not_open_busy_account(self):
         self.hub.lock=threading.RLock();self.hub.occupied_accounts.return_value={'login'}
         probe=PrimaryProbe(self.hub,self.channel,self.primary)

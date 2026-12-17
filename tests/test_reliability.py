@@ -78,3 +78,26 @@ class ReliabilityTests(unittest.TestCase):
                    f'{self.day} 18:05:02,000 INFO stream_sample snapshot=bad\n')
         self.quality.scan();rows=self.quality.status(90)['accounts']
         self.assertEqual(rows,[])
+
+    def test_source_buffer_metrics_are_incremental_separate_and_private(self):
+        self.store.manual('NPO 1','https://example.test/one')
+        channel=self.store.favorites()[0]['id']
+        for source,bad in (('one',5),('two',0)):
+            metrics={'watch_seconds':15,'buffer_seconds':bad,'underruns':int(bool(bad)),'switches':int(bool(bad))}
+            self.write(f'{self.day} 18:00:15,000 INFO stream_buffer_health account=primary channel_id={channel} source_id={source} metrics='+repr(metrics)+'\n')
+        self.quality.scan();self.quality.scan()
+        sources=self.quality.status(90)['sources']
+        self.assertEqual(len(sources),2)
+        self.assertEqual(sum(r['watch_seconds'] for r in sources),30)
+        self.assertEqual(sum(r['buffer_seconds'] for r in sources),5)
+        self.assertEqual(sum(r['switches'] for r in sources),1)
+        self.assertEqual({r['channel'] for r in sources},{'NPO 1'})
+        self.assertNotIn('secret',json.dumps(sources))
+        reopened=Reliability(self.store,start=False);self.addCleanup(reopened.close);reopened.scan()
+        self.assertEqual(sum(r['watch_seconds'] for r in reopened.status(90)['sources']),30)
+
+    def test_malformed_buffer_metrics_do_not_invent_source_quality(self):
+        metrics={'watch_seconds':2,'buffer_seconds':999,'underruns':1,'switches':1}
+        self.write(f'{self.day} 18:00:15,000 INFO stream_buffer_health account=primary channel_id=npo1 source_id=one metrics='+repr(metrics)+'\n')
+        self.quality.scan()
+        self.assertEqual(self.quality.status(90)['sources'],[])
