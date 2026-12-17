@@ -1462,6 +1462,8 @@ class TV:
 
     def _poll_player(self):
         self.update_watch_clock()
+        if self.watching and time.monotonic()>self.message_until:
+            self.banner.place_forget()
         discover = getattr(self, 'discover', None)
         if discover and discover.playing:
             if self.player:
@@ -1581,8 +1583,6 @@ class TV:
                 self.show_error('Verbinden duurt te lang. Kies een andere opname of druk op Terug.')
             else:
                 self.recover_stream('loading_timeout', self.player.snapshot() if self.player else None)
-        if self.watching and time.monotonic()>self.message_until:
-            self.banner.place_forget()
 
     def update_epg_notice(self):
         now = time.time()

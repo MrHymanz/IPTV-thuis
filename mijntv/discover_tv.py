@@ -513,8 +513,13 @@ class DiscoverTV:
                 name += ' · '+track['title']
             options.append((name+(' ✓' if track.get('selected') else ''), lambda key=track['id']: self.choose_track(kind, key)))
         self.open_modal('Ondertiteling' if kind == 'sub' else 'Audiotaal', options or [('Geen extra audiotalen beschikbaar', lambda: self.close_overlay())])
-        self.canvas.place(relx=.18, rely=.15, relwidth=.7, relheight=.7)
+        self.show_playback_overlay()
+
+    def show_playback_overlay(self):
+        self.tv.banner.place_forget()
+        self.canvas.place(relx=.20, rely=.16, relwidth=.60, relheight=.68)
         tk.Misc.lift(self.canvas)
+        self.draw()
 
     def choose_track(self, kind, key):
         self.tv.player.command('set_property', 'sid' if kind == 'sub' else 'aid', key)
@@ -542,8 +547,7 @@ class DiscoverTV:
                 options.append(('Volgende aflevering', next_now))
         options.append(('Terug naar Ontdekken', self.stop))
         self.open_modal('Tijdens het kijken', options)
-        self.canvas.place(relx=.18, rely=.15, relwidth=.7, relheight=.7)
-        tk.Misc.lift(self.canvas)
+        self.show_playback_overlay()
 
     def key(self, event):
         key = event.keysym
@@ -756,8 +760,10 @@ class DiscoverTV:
     def draw(self):
         if self.closed or not (self.visible or self.modal):
             return
-        self.sx = max(1, self.canvas.winfo_width())/1634
-        self.sy = max(1, self.canvas.winfo_height())/1080
+        overlay = bool(self.playing and self.modal)
+        self.canvas.configure(bg=PANEL if overlay else BG)
+        self.sx = max(1, self.canvas.winfo_width())/(1120 if overlay else 1634)
+        self.sy = max(1, self.canvas.winfo_height())/(740 if overlay else 1080)
         if self.canvas.winfo_width() < 100:
             return
         self.canvas.delete('all')
@@ -949,12 +955,13 @@ class DiscoverTV:
             if not options:
                 self.text(470, 350, 'Geen opties beschikbaar.', 24, MUTED)
         self.text(470, 866, '↑ ↓ Kiezen    OK Bevestigen    Terug Sluiten', 20, MUTED)
-        # Centre within the full discovery content, including playback overlays.
+        # A playback canvas contains exactly the dialog, without an outer mat.
+        dx,dy = (-144,-180) if self.playing else (113,0)
         for item in set(self.canvas.find_all())-existing:
-            self.canvas.move(item, 113*self.sx, 0)
+            self.canvas.move(item, dx*self.sx, dy*self.sy)
         for button in self.buttons:
             x,y,w,h = button['box']
-            button['box'] = (x+113,y,w,h)
+            button['box'] = (x+dx,y+dy,w,h)
 
     def close(self):
         if self.closed:
