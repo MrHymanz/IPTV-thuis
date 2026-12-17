@@ -108,6 +108,50 @@ class DiscoverNativeTests(VODFixture, unittest.TestCase):
         self.wait(lambda: not self.view.busy)
         self.assertEqual(self.view.offset, 14)
 
+    def test_catalogue_scrolls_rows_in_both_directions_before_leaving_for_history(self):
+        self.series[:] = [dict(self.series[0],series_id=30+i,name=f'Serie {i:02}') for i in range(28)]
+        with self.store.connect() as db:
+            db.execute("DELETE FROM vod_meta WHERE kind='series'")
+        for kind in ('movie','series'):
+            with self.subTest(kind=kind):
+                self.view.switch(kind);self.wait(lambda:not self.view.busy)
+                self.view.focus='item-0'
+                self.key('Down');self.wait(lambda:not self.view.busy)
+                self.assertTrue(self.view.grid_mode)
+                self.assertEqual(self.view.focus,'item-7')
+                self.assertEqual(len([b for b in self.view.buttons if b['key'].startswith('item-')]),21)
+                self.key('Down');self.key('Down');self.wait(lambda:not self.view.busy)
+                self.assertEqual(self.view.offset,7)
+                self.assertEqual(self.view.focus,'item-14')
+                self.key('Up');self.key('Up');self.key('Up');self.wait(lambda:not self.view.busy)
+                self.assertEqual(self.view.offset,0)
+                self.assertEqual(self.view.focus,'item-0')
+                self.assertTrue(self.view.grid_mode)
+                self.key('Up');self.wait(lambda:not self.view.busy)
+                self.assertFalse(self.view.grid_mode)
+                self.assertEqual(self.view.focus,'hero')
+
+    def test_grid_keeps_column_and_left_edge_opens_shared_menu(self):
+        self.view.focus='item-3'
+        self.key('Down');self.wait(lambda:not self.view.busy)
+        self.assertEqual(self.view.focus,'item-10')
+        self.key('Down');self.key('Up')
+        self.assertEqual(self.view.focus,'item-10')
+        self.view.focus='item-7'
+        self.key('Left')
+        self.assertTrue(self.tv.menu_open)
+        self.key('F2')
+        self.key('Right')
+        self.assertEqual(self.view.focus,'item-8')
+        self.key('Left')
+        self.assertEqual(self.view.focus,'item-7')
+        self.view.focus='item-20'
+        self.key('Down');self.wait(lambda:not self.view.busy)
+        self.assertEqual(self.view.offset,7)
+        self.assertEqual(self.view.focus,'item-15')
+        self.key('Down')
+        self.assertEqual(self.view.focus,'item-15')
+
     def test_series_seasons_episode_paging_and_shared_preferences(self):
         self.view.switch('series')
         self.wait(lambda: not self.view.busy)

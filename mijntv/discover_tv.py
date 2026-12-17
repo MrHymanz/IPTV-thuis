@@ -39,6 +39,7 @@ class DiscoverTV:
         self.sort = 'title'
         self.options = dict(genre='', year='', min_rating='', length='')
         self.offset = 0
+        self.grid_mode = False
         self.saved_offset = 0
         self.scope = 'catalog'
         self.page = {'items': [], 'categories': [], 'featured': []}
@@ -140,10 +141,11 @@ class DiscoverTV:
         generation = self.generation
         kind, category, query, offset, sort = self.kind, self.category, self.query, self.offset, self.sort
         options = dict(self.options)
+        limit = 21 if self.grid_mode else 7
         def load():
             selected = self.services.vod.selection(kind)
             reset_category = bool(category and selected is not None and category not in selected)
-            page = self.catalog_cache.catalog(kind, '' if reset_category else category, query, offset, sort, **options)
+            page = self.catalog_cache.catalog(kind, '' if reset_category else category, query, offset, sort, limit=limit, **options)
             if reset_category:
                 page['_category_reset'] = True
             library = self.catalog_cache.snapshot()
@@ -164,7 +166,7 @@ class DiscoverTV:
                     self.notice = self.page.get('notice', '')
             self.draw()
             if not error:
-                self.prefetch(kind, self.category, query, offset+7, sort, options)
+                self.prefetch(kind, self.category, query, offset+limit, sort, options, limit=limit)
                 other = 'series' if kind == 'movie' else 'movie'
                 self.prefetch(other, '', '', 0, 'title', {}, other_tab=True)
             if not error and self.page.get('loading'):
@@ -172,19 +174,19 @@ class DiscoverTV:
         self.submit(load, loaded)
         self.draw()
 
-    def prefetch(self, kind, category, query, offset, sort, options, other_tab=False):
+    def prefetch(self, kind, category, query, offset, sort, options, other_tab=False, limit=7):
         if self.closed or not self.services or self.page.get('loading'):
             return
         if not other_tab and offset >= self.page.get('total', 0):
             return
-        token = kind, category, query, offset, sort, tuple(sorted(options.items()))
+        token = kind, category, query, offset, sort, limit, tuple(sorted(options.items()))
         if token in self.prefetching:
             return
         self.prefetching.add(token)
         def load():
             if other_tab and not self.services.vod.selection(kind):
                 return None
-            return self.catalog_cache.catalog(kind, category, query, offset, sort, **options)
+            return self.catalog_cache.catalog(kind, category, query, offset, sort, limit=limit, **options)
         def loaded(page, error):
             self.prefetching.discard(token)
             if error or not page or not self.visible or self.playing:
@@ -201,6 +203,7 @@ class DiscoverTV:
         self.tv.remember_view('discover', kind)
         self.category = self.query = ''
         self.sort, self.offset, self.scope = 'title', 0, 'catalog'
+        self.grid_mode = False
         self.options = dict(genre='', year='', min_rating='', length='')
         self.focus = 'tab-'+kind
         self.detail = None
@@ -618,6 +621,11 @@ class DiscoverTV:
                 self.detail = None
                 self.focus = getattr(self, 'return_focus', 'tab-'+self.kind)
                 self.submit(self.services.library.snapshot, self.library_loaded)
+            elif self.grid_mode and self.scope == 'catalog':
+                self.grid_mode = False
+                self.offset = 0
+                self.focus = 'item-0'
+                self.refresh()
             elif self.scope == 'saved':
                 self.scope = 'catalog'
                 self.focus = 'saved'
@@ -641,6 +649,9 @@ class DiscoverTV:
         return 'break'
 
     def move(self, key):
+        if self.focus.startswith('item-') and not self.detail and self.scope == 'catalog':
+            self.move_catalog(key)
+            return
         current = next((b for b in self.buttons if b['key'] == self.focus), None)
         if not current:
             self.focus = self.buttons[0]['key'] if self.buttons else ''
@@ -665,6 +676,55 @@ class DiscoverTV:
         elif key in ('Right', 'Down') and self.focus.startswith('item-'):
             self.paginate(1)
 
+    def move_catalog(self, key):
+        if self.busy:
+            return
+        index = int(self.focus.removeprefix('item-'))
+        row, column = divmod(index, 7)
+        total = self.page.get('total', 0)
+        if key == 'Left':
+            if column == 0:
+                self.tv.toggle_menu()
+            else:
+                self.focus = 'item-'+str(index-1)
+            return
+        if key == 'Up':
+            if self.grid_mode and row > 0:
+                self.focus = 'item-'+str(index-7)
+                return
+            if self.offset > 0:
+                self.grid_mode = True
+                self.offset -= 7
+                self.focus = 'item-'+str(column)
+            else:
+                history = self.library.get('history', [])[:4]
+                self.focus = 'continue-'+str(min(len(history)-1, column*4//7)) if history else 'hero'
+                if not self.grid_mode:
+                    return
+                self.grid_mode = False
+            self.refresh()
+            return
+        target = index+1 if key == 'Right' else index+7
+        if key == 'Down':
+            if self.offset+(row+1)*7 >= total:
+                return
+            target = min(target, total-self.offset-1)
+        elif self.offset+target >= total:
+            return
+        if not self.grid_mode:
+            if target < 7:
+                self.focus = 'item-'+str(target)
+                return
+            self.grid_mode = True
+        elif target < 21:
+            self.focus = 'item-'+str(target)
+            return
+        else:
+            self.offset += 7
+            target -= 7
+        self.focus = 'item-'+str(target)
+        self.refresh()
+
     def paginate(self, delta):
         if self.detail and self.detail['kind'] == 'series':
             self.episode_offset = max(0, min(max(0, (len(self.episodes())-1)//5*5), self.episode_offset+delta*5))
@@ -677,7 +737,7 @@ class DiscoverTV:
         elif not self.detail and self.scope == 'catalog' and not self.busy and self.kind != 'youtube':
             # Native pages show seven cards; use the backend's offset rather than
             # downloading the whole catalogue to the TV.
-            self.offset = max(0, min(max(0, (self.page.get('total', 0)-1)//7*7), self.offset+delta*7))
+            self.offset = max(0, min(max(0, (self.page.get('total', 0)-1)//7*7), self.offset+delta*(21 if self.grid_mode else 7)))
             self.focus = 'item-0'
             self.refresh()
 
@@ -816,6 +876,16 @@ class DiscoverTV:
             self.button('saved-next', (1690, 325, 175, 45), 'Volgende →', lambda: self.paginate(1), small=True)
             for index, item in enumerate(items[self.saved_offset:self.saved_offset+14]):
                 self.poster(item, index%7, 400 if index < 7 else 700, index, height=235)
+            return
+        if self.grid_mode:
+            total = self.page.get('total', 0)
+            items = self.page.get('items', [])
+            self.text(330, 235, ('Films' if self.kind == 'movie' else 'Series')+
+                      f'  ·  {total} titels  ·  {self.offset+1 if items else 0}–{self.offset+len(items)}', 23, bold=True)
+            for index, item in enumerate(items[:21]):
+                self.poster(item, index%7, 275+index//7*241, index, height=225)
+            if not items and not self.busy:
+                self.text(330, 330, 'Geen titels gevonden. Kies een andere categorie of zoekopdracht.', 25, MUTED, 1400)
             return
         featured = self.page.get('featured', [])
         hero = featured[0] if featured else next(iter(self.page.get('items', [])), None)

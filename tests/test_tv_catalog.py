@@ -37,6 +37,10 @@ class TVCatalogTests(VODFixture, unittest.TestCase):
         self.assertEqual(self.vod.catalog.call_count, 2)
         self.cache.catalog('movie', offset=57)
         self.assertEqual(self.vod.catalog.call_count, 2)
+        grid = self.cache.catalog('movie', offset=56, limit=21)
+        self.assertEqual(len(grid['items']),21)
+        self.assertEqual(len({i['id'] for i in grid['items']}),21)
+        self.assertEqual(self.vod.catalog.call_count,2)
 
     def test_admin_group_change_invalidates_cached_titles(self):
         self.assertTrue(self.cache.catalog('movie')['items'])

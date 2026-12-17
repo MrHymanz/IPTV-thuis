@@ -56,7 +56,9 @@ class TVCatalogCache:
             with self.lock:
                 self.loading.pop(key, None)
 
-    def catalog(self, kind, category='', query='', offset=0, sort='title', **options):
+    def catalog(self, kind, category='', query='', offset=0, sort='title', limit=7, **options):
+        if limit not in (7, 21):
+            raise ValueError('Ongeldige grootte van het tv-overzicht.')
         names = ('genre', 'year', 'min_rating', 'length')
         if set(options)-set(names):
             raise ValueError('Onbekend overzichtsfilter.')
@@ -66,11 +68,12 @@ class TVCatalogCache:
         base = offset//PAGE_SIZE*PAGE_SIZE
         page = self.chunk(scope, kind, category, query, base, sort, options)
         start = offset-base
-        items = page['items'][start:start+7]
-        if len(items) < 7 and base+PAGE_SIZE < page['total']:
-            following = self.chunk(scope, kind, category, query, base+PAGE_SIZE, sort, options)
-            items += following['items'][:7-len(items)]
-        page.update(items=items, offset=offset, limit=7)
+        items = page['items'][start:start+limit]
+        while len(items) < limit and base+PAGE_SIZE < page['total']:
+            base += PAGE_SIZE
+            following = self.chunk(scope, kind, category, query, base, sort, options)
+            items += following['items'][:limit-len(items)]
+        page.update(items=items, offset=offset, limit=limit)
         return page
 
     def snapshot(self):
