@@ -79,6 +79,18 @@ class UpdateTests(unittest.TestCase):
                 updates.time,'sleep',side_effect=sleep):
             self.assertTrue(self.updater.healthy())
 
+    def test_pending_kodi_boot_blocks_build_and_install(self):
+        (self.base / 'kodi-once').write_text('boot-id')
+        self.updater.candidate = Mock()
+        self.updater.docker = Mock()
+        with self.assertRaises(updates.Deferred):
+            self.updater.update()
+        with self.assertRaises(updates.Deferred):
+            self.updater.install(self.revision, self.base, 'image')
+        self.updater.candidate.assert_not_called()
+        self.updater.docker.assert_not_called()
+        self.assertFalse(self.store.setting('update_lease_until'))
+
     def test_stopped_tv_service_is_not_opened_by_updater(self):
         self.updater.run=Mock(return_value='inactive')
         self.updater.candidate=Mock()

@@ -179,6 +179,8 @@ class Updater:
         return folder, image
 
     def install(self, revision, folder, image):
+        if (self.base / 'kodi-once').exists():
+            raise Deferred('Er is een eenmalige Kodi-start aangevraagd.')
         if not claim_update(self.database, self.config['recording_guard_seconds']):
             raise Deferred('Tijdens het bouwen is een opname gestart of dichterbij gekomen.')
         previous = 'iptv-thuis-tv-previous'
@@ -255,6 +257,8 @@ class Updater:
             clear_lease(self.database)
 
     def update(self):
+        if (self.base / 'kodi-once').exists():
+            raise Deferred('Er is een eenmalige Kodi-start aangevraagd.')
         if not (self.base / 'enabled').exists():
             raise Deferred('De zelfstandige tv-app is uitgeschakeld.')
         try:

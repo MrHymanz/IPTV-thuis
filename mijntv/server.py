@@ -16,6 +16,7 @@ from .logos import LogoCache
 from .epg import EPG
 from .display import Display
 from .audio import Audio
+from .kodi import KodiBoot
 from .recordings import Recordings
 from .streams import StreamHub
 from .mobile import MobilePlayback
@@ -245,6 +246,8 @@ class Handler(BaseHTTPRequestHandler):
                             break
                         self.wfile.write(chunk)
                         remaining -= len(chunk)
+            elif parts.path == '/api/system/kodi':
+                self.reply(200, KodiBoot(store).status())
             elif parts.path == '/api/audio':
                 self.reply(200, Audio(store).status())
             elif parts.path == '/api/display':
@@ -380,6 +383,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.display.save(current['resolution'], current['margin'],
                                          overscan_x=data['overscan_x'], overscan_y=data['overscan_y'])
                 result['native'] = self.server.display.native
+            elif path == '/api/system/kodi':
+                result.update(KodiBoot(store).request())
             elif path == '/api/audio':
                 Audio(store).save(data.get('device'))
                 result['native'] = self.server.display.native

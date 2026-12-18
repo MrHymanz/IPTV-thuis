@@ -50,6 +50,18 @@ systemctl stop iptv-thuis.service
 systemctl start kodi
 ```
 
+In het beheer staat onder **Beeld en geluid → Wifi en LibreELEC** de knop
+**Eenmalig herstarten naar Kodi**. Deze vereist de bijgewerkte `run-tv.sh`;
+herstart de pc na de eerste installatie van deze functie om de hostbediening
+te activeren. De beheer-API vraagt de native launcher om een herstart en voert
+geen hostcommando's in de container uit. Een boot-ID zorgt dat een gewone
+containerherstart de aanvraag niet verbruikt. Na één echte herstart opent Kodi;
+de IPTV-startvlag wordt onmiddellijk hersteld voor de daaropvolgende herstart.
+Tijdens Kodi zijn de IPTV-beheerpagina, mobiel kijken en opnemen niet actief.
+In Kodi stel je wifi in via **tandwiel → LibreELEC → Verbindingen** en kies je
+daarna **Herstarten** om terug te keren naar IPTV. Lopende opnames, opnames die
+binnen tien minuten beginnen en een lopende updater blokkeren de aanvraag.
+
 Voor automatische updates vanuit GitHub: zie hieronder. Voor een handmatige update: stop de tv-service, bouw het image opnieuw en maak de container opnieuw met dezelfde datamap. Verwijder nooit de datamap. Controleer na LibreELEC-updates opnieuw Docker, videoweergave en geluid.
 
 ## Gecontroleerde installatie

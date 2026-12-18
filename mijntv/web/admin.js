@@ -113,6 +113,7 @@ function startFavoriteDrag(event, row, handle) {
 }
 async function load() {
   await loadDisplay();
+  await loadKodi();
   await loadBackup();
   await loadRecordings();
   const [status, list, groups] = await Promise.all([api('/api/status'), api('/api/favorites'), api('/api/groups')]);
@@ -368,3 +369,21 @@ $('quality-refresh').onclick=loadAccountQuality;
 $('quality-days').onchange=loadAccountQuality;
 $('panel-backup').addEventListener('toggle',()=>{if($('panel-backup').open)loadAccountQuality();});
 setInterval(()=>{if($('panel-backup').open&&!document.hidden)loadAccountQuality();},60000);
+
+async function loadKodi() {
+  const state = await api('/api/system/kodi');
+  $('kodi-once').disabled = !state.available || state.pending;
+  $('kodi-status').textContent = state.message;
+}
+$('kodi-once').onclick = async () => {
+  if (!confirm('Deze pc nu eenmalig herstarten naar Kodi? Live-tv en mobiel kijken stoppen. Na de volgende herstart opent IPTV weer automatisch.')) return;
+  $('kodi-once').disabled = true;
+  try {
+    const result = await api('/api/system/kodi', {});
+    $('kodi-status').textContent = result.message;
+    message(result.message);
+  } catch (error) {
+    message(error.message, true);
+    await loadKodi().catch(() => {});
+  }
+};

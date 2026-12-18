@@ -49,6 +49,18 @@ class ServerTests(unittest.TestCase):
         connection.close()
         return status, result
 
+    def test_kodi_route_requires_admin_and_csrf(self):
+        self.assertEqual(self.request('GET', '/api/system/kodi', auth=False)[0], 401)
+        self.assertEqual(self.request('POST', '/api/system/kodi', {}, auth=False)[0], 401)
+        self.assertEqual(self.request('POST', '/api/system/kodi', {}, custom=False)[0], 403)
+        self.assertEqual(self.request('POST', '/api/system/kodi', {}, origin='https://other.invalid')[0], 403)
+        with patch('mijntv.server.KodiBoot') as control:
+            control.return_value.status.return_value = {'available': True, 'pending': False}
+            control.return_value.request.return_value = {'pending': True}
+            self.assertEqual(json.loads(self.request('GET', '/api/system/kodi')[1])['available'], True)
+            self.assertEqual(json.loads(self.request('POST', '/api/system/kodi', {})[1])['pending'], True)
+            control.return_value.request.assert_called_once()
+
     def test_home_previews_cache_and_resume_routes_require_auth_and_csrf(self):
         for path in ('/api/mobile/home', '/api/mobile/live-preview?id=one', '/api/image-cache'):
             self.assertEqual(self.request('GET', path, auth=False)[0], 401)
