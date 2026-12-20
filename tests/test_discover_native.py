@@ -180,6 +180,26 @@ class DiscoverNativeTests(VODFixture, unittest.TestCase):
         self.assertEqual(self.view.scope, 'saved')
         self.assertTrue(any(b['key'] == 'item-0' for b in self.view.buttons))
 
+    def test_failed_movie_starts_next_source_without_changing_title_identity(self):
+        self.movies.append(dict(self.movies[0],stream_id=99,name='NL - Film 01 4K (2001)'))
+        with self.store.connect() as db:
+            db.execute("DELETE FROM vod_meta WHERE kind='movie'")
+        self.vod.catalog('movie')
+        self.view.open_detail(dict(kind='movie',id='1'))
+        self.wait(lambda: not self.view.busy)
+        self.tv.start_stream=Mock()
+        self.tv.player=Mock()
+        self.tv.player.events=queue.Queue()
+        self.tv.player.snapshot.return_value={'time-pos':0,'duration':6000,'track-list':[]}
+        self.view.start(dict(kind='movie',id='1',signature=self.signature))
+        self.wait(lambda: self.view.playing is not None)
+        self.assertEqual(self.view.native.session['source_id'],'1')
+        self.view.player_event({'event':'end-file','reason':'error'})
+        self.wait(lambda: self.view.playing is not None and self.view.native.session['source_id']=='99')
+        self.assertEqual(self.view.playing['id'],'1')
+        self.assertEqual(self.tv.start_stream.call_count,2)
+        self.assertEqual(len(self.streams.external_accounts),1)
+
     def test_actual_playback_controls_and_next_countdown_cancel(self):
         self.view.switch('series')
         self.wait(lambda: not self.view.busy)

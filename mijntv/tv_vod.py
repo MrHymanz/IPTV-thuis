@@ -1,5 +1,6 @@
 """Direct native VOD sessions sharing the mobile catalogue and profile library."""
 import secrets
+import logging
 import threading
 
 from .spoken import spoken_audio
@@ -27,12 +28,12 @@ class NativeVOD:
         self.preempted = threading.Event()
         self.lock = threading.RLock()
 
-    def prepare(self, item, stop, position=0):
+    def prepare(self, item, stop, position=0, excluded=()):
         """Runs off Tk's thread. Only metadata is fetched before reserving a login."""
         services = self.services
         with self.lock:
             self.preempted.clear()
-            primary = services.vod.playback(item['kind'], item['id'], item['signature'])
+            primary = services.vod.playback(item['kind'], item['id'], item['signature'], excluded=excluded)
             failure = None
             for role in ('primary', 'backup'):
                 playback = primary
@@ -54,7 +55,9 @@ class NativeVOD:
                                   initial_position=position, duration=playback.get('duration') or 0)
                     services.library.bind(player)
                     self.session = dict(player, url=playback['url'], title=primary['title'], role=role,
+                                        source_id=playback.get('source_id', str(item['id'])), source_count=playback.get('source_count', 1),
                                         primary_configuration=primary['configuration'], configuration=playback['configuration'])
+                    logging.getLogger('mijntv.stream').info('vod_source_start kind=%s id=%s source_id=%s account=%s', item['kind'], item['id'], self.session['source_id'], role)
                     self.sequence = 0
                     return self.session
                 except Exception:

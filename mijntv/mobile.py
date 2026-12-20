@@ -121,7 +121,15 @@ class MobilePlayback:
         if native_vod:
             offset = 0  # Discover the exact source duration before seeking a resumed VOD.
         local_recording = None
-        vod = self.vod.playback(kind, data.get('id'), data.get('signature')) if kind in ('movie', 'episode') else None
+        attempted = ()
+        if data.get('retry') is True and kind in ('movie', 'episode'):
+            with self.streams.lock:
+                previous = self.sessions.get(data.get('session'))
+                if previous and previous.get('id') == str(data.get('id')) and previous.get('kind') == kind:
+                    attempted = tuple(previous.get('vod_attempted', ()))
+                    if previous.get('vod_source_id') and previous.get('account_role') == 'primary' and previous.get('vod_source_count', 1) > 1:
+                        attempted = (*attempted, previous['vod_source_id'])
+        vod = self.vod.playback(kind, data.get('id'), data.get('signature'), excluded=attempted) if kind in ('movie', 'episode') else None
         if kind == 'recording':
             row = next((r for r in self.recordings.list() if r['id'] == data.get('id')), None)
             if not row or not row['playable'] or row['state'] in ('queued', 'recording'):
@@ -249,6 +257,7 @@ class MobilePlayback:
                 raise ValueError('De mobiele videospeler kon niet starten.') from None
             session = dict(token=token, directory=directory, process=process, state='loading', message='',
                            kind=kind, id=identifier, title=title, channel=label, duration=duration,
+                           vod_source_id=(alternate or vod or {}).get('source_id'), vod_source_count=(alternate or vod or {}).get('source_count', 1), vod_attempted=attempted,
                            position=offset, account=account, account_role=(source or {}).get('account'), seen=time.monotonic(), start=data.get('start'), paused=False,
                            requested_at=requested_at, transcoder_at=time.monotonic(), ready_logged=False, failure='unknown', decoded=False, native_vod=native_vod, duration_verified=False,
                            initial_position=initial_position, output=output, command=command, first_segment=offset,
@@ -257,6 +266,8 @@ class MobilePlayback:
                            track_choice={key:data[key] for key in ('audio_track','subtitle_track') if key in data})
             logging.getLogger('mijntv.stream').info('mobile_start kind=%s preparation_seconds=%.2f',
                                                    kind, session['transcoder_at']-requested_at)
+            if vod:
+                logging.getLogger('mijntv.stream').info('vod_source_start kind=%s id=%s source_id=%s account=%s', kind, identifier, session['vod_source_id'], vod_role)
             if kind in ('live','archive') and source and source.get('id'):
                 def block_spoken(identifier=source['id']):
                     try:
@@ -398,6 +409,8 @@ class MobilePlayback:
                 ready = False
             if ready and not s['ready_logged']:
                 s['ready_logged'] = True
+                if s.get('vod_source_id') and s.get('account_role') == 'primary':
+                    self.vod.source_result(s['kind'], s['vod_source_id'], True)
                 now = time.monotonic()
                 logging.getLogger('mijntv.stream').info(
                     'mobile_ready kind=%s account=%s role_version=2 preparation_seconds=%.2f stream_seconds=%.2f total_seconds=%.2f',
@@ -411,13 +424,15 @@ class MobilePlayback:
                         logging.getLogger('mijntv.stream').info(
                             'mobile_failed kind=%s account=%s role_version=2 category=%s exit_code=%s stream_seconds=%.2f',
                             s['kind'], s.get('account_role') or 'none', s['failure'], code, time.monotonic()-s['transcoder_at'])
+                        if s.get('vod_source_id') and s.get('account_role') == 'primary':
+                            self.vod.source_result(s['kind'], s['vod_source_id'], False)
                         self._stop(s, 'error', self.failure_details(s['failure'])[0])
                 elif ready:
                     s['state'] = 'paused' if s['paused'] else 'playing'
             return {k: s[k] for k in ('token', 'state', 'message', 'kind', 'id', 'title', 'channel', 'duration', 'position')} | {
                 'ready': ready, 'playlist': '/api/mobile/hls/' + token + '/index.m3u8',
                 'phase': 'buffering' if ready else 'preparing' if s['decoded'] else 'connecting',
-                'retryable': self.failure_details(s['failure'])[1], 'failure': s['failure'],
+                'retryable': (s.get('vod_source_count', 1) > 1 and len(s.get('vod_attempted', ())) < 2 and s.get('failure') != 'spoken_subtitles') or self.failure_details(s['failure'])[1], 'failure': s['failure'],
                 'native_vod': self.seekable.enabled(s), 'initial_position':s['initial_position'],
                 'position':0 if self.seekable.enabled(s) else s['position'], 'tracks':tracks.options(s),'account_role':s.get('account_role')}
 

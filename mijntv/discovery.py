@@ -31,12 +31,14 @@ def identity(title, data, identifier):
     # Unknown dates are not enough to merge unrelated films with the same name.
     tmdb = str(data.get('tmdb_id') or '')
     imdb = str(data.get('imdb_id') or '')
-    if year:
-        group = 'name:'+name+'|'+year
-    elif re.fullmatch(r'[1-9][0-9]{0,11}', tmdb):
+    # Provider labels/quality/country suffixes may differ for the same title.
+    # A concrete catalogue identity is stronger than its display spelling.
+    if re.fullmatch(r'[1-9][0-9]{0,11}', tmdb):
         group = 'tmdb:'+tmdb
     elif re.fullmatch(r'tt[0-9]{5,12}', imdb):
         group = 'imdb:'+imdb
+    elif year:
+        group = 'name:'+name+'|'+year
     else:
         group = 'single:'+identifier
     return display, year, group
@@ -61,6 +63,10 @@ class Discovery:
                 rating REAL, seconds REAL NOT NULL, preference INTEGER NOT NULL,
                 PRIMARY KEY(signature,kind,id));
                 CREATE INDEX IF NOT EXISTS vod_discovery_group ON vod_discovery(signature,kind,group_key);''')
+            version = db.execute("SELECT value FROM settings WHERE key='vod_discovery_version'").fetchone()
+            if not version or version[0] != '2':
+                db.execute('DELETE FROM vod_discovery')
+                db.execute("INSERT OR REPLACE INTO settings VALUES ('vod_discovery_version','2')")
 
     @staticmethod
     def invalidate(db, signature, kind, keys):

@@ -202,7 +202,7 @@ class BackupMatches:
         if chosen is None and score<95:raise ValueError('De detailgegevens wijken af. Controleer eerst de suggesties onder Backupaanbod.')
         target=str(selected)
         if episode:
-            matches=[ep for ep in matched.get('episodes',[]) if ep['season']==episode['season'] and ep['number']==episode['number']]
+            matches=[ep for ep in matched.get('episodes',[]) if ep.get('source_season', ep['season'])==episode['season'] and ep['number']==episode['number']]
             if len(matches)!=1:raise ValueError('Deze aflevering is niet eenduidig beschikbaar bij de backup-provider. Er wordt geen andere aflevering gestart.')
             target=matches[0]['id']
         result=self.catalog.playback(kind,target,configuration[2][:16])

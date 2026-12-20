@@ -99,6 +99,75 @@ class VODTests(unittest.TestCase):
         self.assertLessEqual(len(posters), 68)
         self.assertLessEqual(len(backgrounds), 8)
 
+    def test_shared_tmdb_identity_groups_country_suffix_and_quality_labels(self):
+        self.series = [dict(self.series[0], series_id=10, name='EN - South Park (1997) (US)', year='1997', tmdb_id='2190'),
+                       dict(self.series[0], series_id=11, name='NL - SOUTH PARK', year='1997', tmdb_id='2190'),
+                       dict(self.series[0], series_id=12, name='EN - South Park 4K (1997)', year='1997', tmdb_id='2190')]
+        result = self.catalog('series')
+        self.assertEqual(result['total'], 1)
+        self.assertEqual(result['items'][0]['variants_count'], 3)
+        self.assertEqual(len(result['featured']), 1)
+        self.assertEqual(len(self.vod.variants('series', '10')), 3)
+
+    def test_conflicting_known_title_ids_are_not_merged_by_name_and_year(self):
+        self.movies = [dict(self.movies[0], stream_id=1, name='Example (2001)', year='2001', tmdb_id='11'),
+                       dict(self.movies[0], stream_id=2, name='Example (2001)', year='2001', tmdb_id='12')]
+        self.assertEqual(self.catalog()['total'], 2)
+
+    def test_series_union_preserves_episode_identity_and_alt_sources(self):
+        self.series = [dict(self.series[0], series_id=10, name='NL - Example (2001)', year='2001', tmdb_id='11'),
+                       dict(self.series[0], series_id=11, name='EN - Example 4K (2001)', year='2001', tmdb_id='11')]
+        self.catalog('series')
+        def info(configuration, action, **params):
+            if action != 'get_series_info':
+                return self.request(configuration, action, **params)
+            if params['series_id'] == '10':
+                episodes = {'1':[{'id':'100','season':1,'episode_num':1,'title':'Pilot'}]}
+            else:
+                episodes = {'1':[{'id':'200','season':1,'episode_num':1,'title':'Pilot'}],
+                            '2':[{'id':'201','season':2,'episode_num':1,'title':'Return'}]}
+            return {'info':{'tmdb_id':'11'}, 'episodes':episodes}
+        self.provider.request.side_effect = info
+        result = self.vod.detail('series', '10')
+        self.assertEqual([(e['season'],e['number']) for e in result['episodes']], [(1,1),(2,1)])
+        self.assertEqual(result['episodes'][0]['source_ids'], ['100','200'])
+        self.assertEqual(result['episodes'][1]['source_ids'], ['201'])
+        self.assertNotIn('secret', json.dumps(result))
+        signature = self.vod.configuration()[2][:16]
+        self.vod.source_result('episode', '100', False)
+        alternative = self.vod.playback('episode', '100', signature)
+        self.assertEqual(alternative['source_id'], '200')
+        self.assertTrue(alternative['url'].endswith('/200.mp4'))
+        self.assertNotIn('201', self.vod.source_ids('episode', '100'))
+
+    def test_e00_goes_to_specials_and_does_not_invent_regular_season(self):
+        self.catalog('series')
+        self.series_info['episodes']['25'] = [{'id':'2500','season':25,'episode_num':0,'title':'S25E00'}]
+        detail = self.vod.detail('series', '7')
+        self.assertNotIn(25, {e['season'] for e in detail['episodes']})
+        special = next(e for e in detail['episodes'] if e['id']=='2500')
+        self.assertEqual(special['season'], 0)
+        self.assertEqual(special['source_season'], 25)
+        self.assertIn('Specials', detail['notice'])
+        # Raw provider coordinates remain available for playback/backup matching.
+        playback = self.vod.playback('episode', '2500', self.vod.configuration()[2][:16])
+        self.assertTrue(playback['url'].endswith('/2500.mp4'))
+
+    def test_playback_uses_working_source_and_never_escapes_admin_selection(self):
+        self.movies = [dict(self.movies[0], stream_id=1, name='NL - Example (2001)', year='2001'),
+                       dict(self.movies[0], stream_id=2, name='EN - Example 4K (2001)', year='2001')]
+        signature = self.catalog()['signature']
+        self.vod.source_result('movie', '1', False)
+        self.assertEqual(self.vod.playback('movie','1',signature)['source_id'], '2')
+        self.vod.source_result('movie', '2', True)
+        self.assertEqual(self.vod.playback('movie','1',signature)['source_id'], '2')
+        with self.assertRaisesRegex(ValueError, 'Geen andere bron'):
+            self.vod.playback('movie','1',signature,excluded=['1','2'])
+        with self.store.connect() as db:
+            db.execute("UPDATE vod_items SET category='2' WHERE id='2' AND kind='movie'")
+        self.store.set_setting('mobile_vod_selection:'+self.vod.configuration()[2],json.dumps({'movie':['1'],'series':[]}))
+        self.assertEqual(self.vod.playback('movie','1',signature)['source_id'], '1')
+
     def test_smart_search_groups_quality_versions_but_keeps_remakes_separate(self):
         self.movies = [dict(self.movies[0], stream_id=1, name='NL - Amélie 4K (2001)', year='2001'),
                        dict(self.movies[0], stream_id=2, name='EN | Amelie HD (2001)', year='2001'),

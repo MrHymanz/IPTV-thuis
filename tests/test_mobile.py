@@ -330,6 +330,28 @@ class MobileTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         return self.mobile.vod.catalog('movie')['signature']
 
+    def test_failed_movie_retries_alternative_with_same_logical_id(self):
+        signature = self.vod_fixture()
+        with self.store.connect() as db:
+            row = dict(db.execute("SELECT * FROM vod_items WHERE kind='movie' AND id='77'").fetchone())
+            data = json.loads(row['data']);data.update(year='2001')
+            db.execute("UPDATE vod_items SET data=? WHERE kind='movie' AND id='77'", (json.dumps(data),))
+            data['id']='78';row.update(id='78',data=json.dumps(data))
+            db.execute('INSERT INTO vod_items VALUES (?,?,?,?,?,?,?,?,?)',tuple(row.values()))
+            db.execute("DELETE FROM vod_discovery WHERE kind='movie'")
+        request = {'kind':'movie', 'id':'77', 'signature':signature}
+        first = self.mobile.start(request)
+        failed = self.mobile.sessions[first['token']]
+        self.assertEqual(failed['vod_source_id'], '77')
+        failed['process'].code=1;failed['failure']='title_unavailable'
+        self.assertTrue(self.mobile.status(first['token'])['retryable'])
+        second = self.mobile.start(dict(request, session=first['token'],retry=True))
+        current = self.mobile.sessions[second['token']]
+        self.assertEqual(current['id'], '77')
+        self.assertEqual(current['vod_source_id'], '78')
+        self.assertIn('/78.mkv', (Path(current['directory'].name)/'input.ffconcat').read_text())
+        self.assertEqual(len([s for s in self.mobile.sessions.values() if s['process'].poll() is None]), 1)
+
     def test_movie_playback_keeps_credentials_in_private_manifest_and_resumes(self):
         signature = self.vod_fixture()
         result = self.mobile.start({'kind': 'movie', 'id': '77', 'signature': signature, 'position': 123})

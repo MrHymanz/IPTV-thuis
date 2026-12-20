@@ -382,3 +382,21 @@ De Docker-volumes en de gegevensmap van de tv-pc bevatten wel de echte providerg
 De tv-app en het lokale webbeheer kunnen op iedere mediacenter-pc draaien, terwijl GitHub de gemeenschappelijke appversie levert. Accounts, wachtwoorden, favorieten en opnames blijven per huishouden lokaal. De LibreELEC-updater controleert elk uur op een nieuwe commit met geslaagde GitHub-tests en een geslaagde native Docker-build. De pc bouwt die versie zelf, wacht bij lopende of nabije opnames en zet de vorige container en database terug als opstarten mislukt.
 
 Zie [installatie en werking van automatische updates](deploy/libreelec/README.md#automatische-updates-voor-meerdere-huishoudens). Updates zijn per pc eenmalig in te schakelen; dit geldt voor de LibreELEC-tv inclusief diens eigen webbeheer. Een afzonderlijke web-only Docker Compose-installatie wordt hiermee niet automatisch vervangen.
+
+### Dubbele films en series
+
+Het aanbod bundelt versies met hetzelfde geldige TMDB-/IMDb-nummer onder één
+kaart. Zonder zo'n nummer blijft titel plus jaartal de vergelijking; onbekende
+jaartallen en verschillende bekende titel-ID's worden niet blind samengevoegd.
+De versies blijven bereikbaar. Bij series worden afleveringen uit de toegestane
+versies gecombineerd per seizoen en afleveringsnummer, zonder dubbelen. E00-items
+uit reguliere seizoenen staan onder Specials, met behoud van hun provider-ID en
+oorspronkelijke seizoensnummer. Er worden geen ontbrekende afleveringen verzonnen.
+
+Bij een mislukte start kan de tv maximaal drie bronnen binnen één poging proberen
+(15 seconden per verbinding, maximaal 45 seconden voor de poging). Mobiel gebruikt
+de bestaande begrensde herstartpogingen om de volgende bron te kiezen. De oude
+stream stopt voordat de volgende start; accountreserveringen en opnamevoorrang
+blijven gelden. Een falende bron krijgt een uur lagere voorkeur. Voortgang blijft
+gekoppeld aan de gekozen titel/aflevering. Bron-ID en accountrol worden gelogd;
+streamadressen en inloggegevens worden niet gelogd.

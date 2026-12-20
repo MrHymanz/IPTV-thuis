@@ -71,6 +71,24 @@ class NativeVODTests(VODFixture, unittest.TestCase):
         self.native.close()
         self.assertNotIn('tv-vod', self.streams.external_accounts)
 
+    def test_alternative_source_keeps_progress_bound_to_selected_movie(self):
+        self.movies.append(dict(self.movies[0],stream_id=99,name='NL - Film 01 4K (2001)'))
+        with self.store.connect() as db:
+            db.execute("DELETE FROM vod_meta WHERE kind='movie'")
+        self.vod.catalog('movie')
+        first = self.native.prepare(self.item, Mock(), 120)
+        self.assertEqual(first['source_count'], 2)
+        self.vod.source_result('movie', first['source_id'], False)
+        self.native.close()
+        second = self.native.prepare(self.item, Mock(), 120, excluded=['1'])
+        self.assertEqual(second['id'], '1')
+        self.assertEqual(second['source_id'], '99')
+        self.assertTrue(second['url'].endswith('/99.mp4'))
+        self.native.progress(300,6000)
+        snap=self.library.snapshot()
+        self.assertEqual(snap['history'][0]['id'], '1')
+        self.assertEqual(resume_position(snap,self.signature,'movie','1'),300)
+
     def test_safe_backup_match_when_primary_is_reserved_by_recording(self):
         self.streams.external_accounts['recorder'] = self.streams.account_key('primary')
         alternate = self.vod.playback('movie', '1', self.signature)

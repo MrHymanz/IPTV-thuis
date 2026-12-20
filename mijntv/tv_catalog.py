@@ -24,8 +24,9 @@ class TVCatalogCache:
             selection = db.execute('SELECT value FROM settings WHERE key=?', ('mobile_vod_selection:'+signature,)).fetchone()
             stamp = tuple((r['kind'], r['updated']) for r in db.execute(
                 'SELECT kind,updated FROM vod_meta WHERE signature=? ORDER BY kind', (signature,)))
+            details = db.execute('SELECT max(updated) FROM vod_details WHERE signature=?', (signature,)).fetchone()[0]
             artwork = db.execute("SELECT value FROM settings WHERE key='tmdb_key'").fetchone()
-        return signature, selection[0] if selection else '', bool(artwork and artwork[0]), stamp
+        return signature, selection[0] if selection else '', bool(artwork and artwork[0]), stamp, details
 
     def chunk(self, scope, kind, category, query, offset, sort, options):
         key = scope, kind, category, query, offset, sort, tuple(sorted(options.items()))

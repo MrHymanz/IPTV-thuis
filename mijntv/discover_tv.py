@@ -242,9 +242,11 @@ class DiscoverTV:
                 # Prefer the last watched episode's season.
                 history = next((h for h in self.library.get('history', []) if h['kind'] == 'series' and str(h['id']) == str(self.detail['id'])), None)
                 if history and history.get('episode'):
-                    self.season = history['episode']['season']
+                    previous = next((e for e in self.detail.get('episodes', []) if history['episode']['id'] in e.get('source_ids', [e['id']])), None)
+                    if previous:
+                        self.season = previous['season']
                     episodes = self.episodes()
-                    index = next((i for i, e in enumerate(episodes) if e['id'] == history['episode']['id']), 0)
+                    index = next((i for i, e in enumerate(episodes) if history['episode']['id'] in e.get('source_ids', [e['id']])), 0)
                     self.episode_offset = index//5*5
                     self.focus = 'episode-'+str(index-self.episode_offset)
             self.draw()
@@ -269,10 +271,12 @@ class DiscoverTV:
     def is_saved(self, item):
         return any(s['kind'] == item['kind'] and str(s['id']) == str(item['id']) for s in self.library.get('saved', []))
 
-    def start(self, item, position=None):
+    def start(self, item, position=None, attempted=(), deadline=None):
         if self.busy or not self.native:
             return
         item = dict(item)
+        self.source_attempted = tuple(attempted)
+        self.source_deadline = deadline or (time.monotonic()+45)
         item['signature'] = item.get('signature') or (self.detail or self.page).get('signature')
         if position is None:
             position = resume_position(self.library, item['signature'], item['kind'], item['id'])
@@ -280,13 +284,16 @@ class DiscoverTV:
         self.notice = 'Je programma wordt klaargezet…'
         generation = self.generation
         def prepare():
-            value = self.native.prepare(item, lambda: self.tv.player.stop_and_wait() if self.tv.player and self.playing else None, position)
+            value = self.native.prepare(item, lambda: self.tv.player.stop_and_wait() if self.tv.player and self.playing else None, position, excluded=attempted)
             if generation != self.generation or self.closed:
                 self.native.close()
                 return None
             return value
         def ready(value, error):
             self.busy = False
+            if value is not None and time.monotonic() >= self.source_deadline:
+                self.stop(error='De bronnen reageren te langzaam. Probeer het later opnieuw.')
+                return
             if error or value is None:
                 self.loading = False
                 self.notice = error or 'Afspelen geannuleerd.'
@@ -310,6 +317,35 @@ class DiscoverTV:
             self.tv.show_banner(8)
         self.submit(prepare, ready, playback=True)
         self.draw()
+
+    def retry_source(self):
+        session = self.native.session or {}
+        if not self.playing or session.get('role') != 'primary':
+            return False
+        item = dict(self.playing)
+        key = session.get('source_id', str(item['id']))
+        self.submit(lambda: self.services.vod.source_result(item['kind'], key, False), lambda v, e: None, generation=None, playback=True)
+        attempted = (*getattr(self, 'source_attempted', ()), key)
+        deadline = getattr(self, 'source_deadline', 0)
+        if len(attempted) >= 3 or time.monotonic() >= deadline:
+            return False
+        if session.get('source_count', 1) <= 1:
+            return False
+        position = (self.tv.player.snapshot().get('time-pos') or item.get('position', 0))
+        self.tv.player.stop_and_wait()
+        self.playing = None
+        self.loading = False
+        self.busy = True
+        def mark():
+            self.native.close()
+        def marked(value, error):
+            self.busy = False
+            if error:
+                self.stop(error=error)
+            else:
+                self.start(item, position, attempted, deadline)
+        self.submit(mark, marked, playback=True)
+        return True
 
     def save_progress(self, ended=False):
         if not self.playing or not self.tv.player:
@@ -378,7 +414,9 @@ class DiscoverTV:
         if self.native.preempted.is_set():
             self.stop(error='Afspelen gestopt: een opname heeft dit account nodig.')
             return
-        if self.loading and time.monotonic()-self.loading_at > 50:
+        if self.loading and (time.monotonic()-self.loading_at > 15 or time.monotonic() >= getattr(self, 'source_deadline', float('inf'))):
+            if self.retry_source():
+                return
             self.stop(error='Verbinden duurt te lang. Probeer opnieuw of kies een andere versie.')
             return
         if time.monotonic()-self.last_progress >= 10:
@@ -401,8 +439,13 @@ class DiscoverTV:
     def player_event(self, event):
         if not self.playing:
             return False
+        if 'generation' in event and event['generation'] != self.tv.player.generation:
+            return True
         name = event['event']
         if name == 'file-loaded':
+            session = self.native.session or {}
+            if session.get('role') == 'primary':
+                self.submit(lambda kind=self.playing['kind'], key=session['source_id']: self.services.vod.source_result(kind, key, True), lambda v, e: None, generation=None)
             self.loading = self.tv.loading = False
             self.tv.error.place_forget()
             if self.playing['position']:
@@ -416,6 +459,8 @@ class DiscoverTV:
             if event.get('generation', self.tv.player.generation) == self.tv.player.generation:
                 self.stop(error='Deze versie bevat alleen gesproken ondertiteling. Kies een andere versie.')
         elif name == 'disconnected' or (name == 'end-file' and event.get('reason') in ('eof', 'error')):
+            if event.get('reason') != 'eof' and self.retry_source():
+                return True
             self.stop(ended=event.get('reason') == 'eof', error='' if event.get('reason') == 'eof' else 'Deze versie kon niet worden afgespeeld. Probeer een andere versie.')
         return True
 
@@ -451,7 +496,7 @@ class DiscoverTV:
             self.open_modal({'genre':'Genre', 'year':'Jaar', 'min_rating':'Beoordeling', 'length':'Speelduur'}[kind],
                             [(title, lambda v=v: self.set_option(kind, v)) for title, v in choices])
         elif kind == 'season':
-            self.open_modal('Seizoen kiezen', [('Seizoen '+str(s), lambda s=s: self.set_season(s)) for s in sorted({e['season'] for e in self.detail.get('episodes', [])})])
+            self.open_modal('Seizoen kiezen', [(('Specials' if s == 0 else 'Seizoen '+str(s)), lambda s=s: self.set_season(s)) for s in sorted({e['season'] for e in self.detail.get('episodes', [])})])
         elif kind == 'versions':
             self.open_modal('Versie kiezen', [(v.get('title', 'Versie'), lambda v=v: self.open_version(v)) for v in self.detail.get('variants', [])])
 
@@ -951,7 +996,7 @@ class DiscoverTV:
         self.text(365, 315, description[:270], 20, MUTED, 730)
         self.button('save', (330, 463, 340, 58), '✓ In kijklijst' if self.is_saved(item) else '+ Kijklijst', self.save, small=True)
         if series:
-            self.button('season', (690, 463, 260, 58), 'Seizoen '+str(self.season)+' ▾', lambda: self.filters('season'), small=True)
+            self.button('season', (690, 463, 260, 58), ('Specials' if self.season == 0 else 'Seizoen '+str(self.season))+' ▾', lambda: self.filters('season'), small=True)
             autoplay = self.library.get('profile', {}).get('preferences', {}).get('autoplay_next', True)
             self.button('autoplay', (970, 463, 510, 58), 'Volgende na 10 sec: '+('aan' if autoplay else 'uit'), self.toggle_autoplay, small=True)
         else:

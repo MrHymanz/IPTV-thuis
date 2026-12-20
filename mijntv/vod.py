@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .catchup import Catchup, ProviderRequestError
 from .imdb import IMDbChart, title_key
-from .discovery import Discovery
+from .discovery import Discovery, identity
 
 REFRESH_SECONDS = 6 * 3600
 PAGE_SIZE = 60
@@ -82,6 +82,10 @@ class VOD:
                     PRIMARY KEY(signature,kind));
                 CREATE TABLE IF NOT EXISTS vod_backdrops (
                     signature TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, url TEXT NOT NULL,
+                    PRIMARY KEY(signature,kind,id));
+                CREATE TABLE IF NOT EXISTS vod_source_health (
+                    signature TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL,
+                    failed_until REAL NOT NULL, successes INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY(signature,kind,id));
                 CREATE TABLE IF NOT EXISTS vod_details (
                     signature TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL,
@@ -323,9 +327,11 @@ class VOD:
                 if index >= len(pool):
                     continue
                 row = pool[index]
-                identity = title_key(row['title'])
-                if identity not in seen:
-                    seen.add(identity)
+                group = identity(row['title'], json.loads(row['data']), row['id'])[2]
+                if not group.startswith(('tmdb:', 'imdb:')):
+                    group = title_key(row['title'])
+                if group not in seen:
+                    seen.add(group)
                     picks.append(row)
                     if len(picks) == 8:
                         return picks
@@ -416,7 +422,7 @@ class VOD:
         self.account_allowed(row)
         return row
 
-    def detail(self, kind, key):
+    def _detail(self, kind, key):
         self.kind(kind)
         key = identifier(key)
         configuration = self.configuration()
@@ -485,6 +491,8 @@ class VOD:
                                    (new_cover, extension(movie_data.get('container_extension') or row['extension']), configuration[2], kind, key))
                         self.discovery.invalidate(db, configuration[2], kind, [key])
                         db.execute('INSERT OR REPLACE INTO vod_details VALUES (?,?,?,?,?)', (configuration[2], kind, key, time.time(), json.dumps(data)))
+                    with self.featured_lock:
+                        self.featured_cache.pop(kind, None)
                 except ValueError:
                     if not cached:
                         raise
@@ -501,6 +509,51 @@ class VOD:
                     db.execute('UPDATE vod_items SET data=? WHERE signature=? AND kind=? AND id=?', (json.dumps(base), configuration[2], kind, key))
             public = self.public(row, bool(self.store.setting('tmdb_key')))
             return dict(data, cover=public['cover'], backdrop=('/api/mobile/vod/cover?kind='+kind+'&id='+key+'&asset=backdrop') if data.get('has_backdrop') else public['backdrop'], notice=notice, signature=configuration[2][:16])
+
+    def detail(self, kind, key):
+        data = self._detail(kind, key)
+        if kind != 'series':
+            return data
+        # Fetch metadata only. Never open extra streams/accounts to combine a
+        # series, and never include categories not enabled by the administrator.
+        variants = self.variants(kind, key)
+        sources = [data]
+        partial = False
+        for item in variants[:8]:
+            if item['id'] == str(key):
+                continue
+            try:
+                other = self._detail('series', item['id'])
+                left = identity(data['title'], data, str(key))[2]
+                right = identity(other['title'], other, other['id'])[2]
+                if left.startswith(('tmdb:', 'imdb:')) and right.startswith(('tmdb:', 'imdb:')) and left != right:
+                    continue
+                sources.append(other)
+            except ValueError:
+                partial = True
+        episodes, placeholders = {}, 0
+        for source in sources:
+            for raw in source.get('episodes', []):
+                # S25E00 is not episode 1 of season 25. Preserve the cached raw
+                # provider data for diagnosis, but don't advertise it as a season.
+                if raw['season'] > 0 and raw['number'] <= 0:
+                    placeholders += 1
+                    slot = (0, 0, raw['season'])
+                    raw = dict(raw, source_season=raw['season'], season=0)
+                else:
+                    slot = (raw['season'], raw['number'], 0)
+                if slot not in episodes:
+                    episodes[slot] = dict(raw, source_ids=[])
+                if raw['id'] not in episodes[slot]['source_ids']:
+                    episodes[slot]['source_ids'].append(raw['id'])
+        result = dict(data, episodes=[episodes[slot] for slot in sorted(episodes)])
+        notices = [data.get('notice', '')]
+        if placeholders:
+            notices.append('Provideritems met E00 staan onder Specials; ze tellen niet als een regulier seizoen.')
+        if partial:
+            notices.append('Niet alle versies konden worden bijgewerkt; de beschikbare afleveringen worden getoond.')
+        result['notice'] = ' '.join(filter(None, notices))
+        return result
 
     def variants(self, kind, key, category=''):
         configuration = self.configuration()
@@ -617,18 +670,56 @@ class VOD:
         # Only public title identity is ever sent to TMDB, never provider URLs.
         return configuration, {k:raw.get(k) for k in ('kind', 'title', 'year', 'imdb_id', 'tmdb_id')}
 
-    def playback(self, kind, key, signature):
+    def source_ids(self, kind, key):
+        configuration = self.configuration()
+        row = self._item(configuration, kind, identifier(key))
+        if kind == 'movie':
+            keys = [v['id'] for v in self.variants('movie', key)]
+        elif kind == 'episode':
+            detail = self.detail('series', row['category'])
+            keys = next((e['source_ids'] for e in detail['episodes']
+                         if str(key) in e.get('source_ids', [e['id']])), [str(key)])
+        else:
+            raise ValueError('Kies een film of een aflevering.')
+        return list(dict.fromkeys([str(key), *keys]))[:8]
+
+    def source_result(self, kind, key, success):
+        configuration = self.configuration()
+        self._item(configuration, kind, identifier(key))
+        with self.store.connect() as db:
+            db.execute("""INSERT INTO vod_source_health VALUES (?,?,?,?,?)
+                ON CONFLICT(signature,kind,id) DO UPDATE SET
+                failed_until=excluded.failed_until,successes=successes+excluded.successes""",
+                (configuration[2], kind, str(key), 0 if success else time.time()+3600, int(success)))
+
+    def playback(self, kind, key, signature, excluded=()):
+        configuration = self.configuration()
+        if signature != configuration[2][:16]:
+            raise ValueError('Het provideraccount is gewijzigd. Open de titel opnieuw.')
+        keys = [k for k in self.source_ids(kind, key) if k not in excluded]
+        if not keys:
+            raise ValueError('Geen andere bron voor deze film of aflevering beschikbaar.')
+        with self.store.connect() as db:
+            health = {r['id']: (r['failed_until'] > time.time(),) for r in db.execute(
+                'SELECT * FROM vod_source_health WHERE signature=? AND kind=?', (configuration[2], kind))}
+        keys.sort(key=lambda k: health.get(k, (False,)))
+        result = self._playback(kind, keys[0], signature)
+        result['source_id'] = keys[0]
+        result['source_count'] = len(keys)
+        return result
+
+    def _playback(self, kind, key, signature):
         if kind not in ('movie', 'episode'):
             raise ValueError('Kies een film of een aflevering.')
         configuration = self.configuration()
         if signature != configuration[2][:16]:
             raise ValueError('Het provideraccount is gewijzigd. Open de titel opnieuw.')
         if kind == 'movie':
-            data = self.detail(kind, key)
+            data = self._detail(kind, key)
         else:
             row = self._item(configuration, kind, identifier(key))
             # Episode IDs belong to this provider's currently known series.
-            self.detail('series', row['category'])
+            self._detail('series', row['category'])
             data = json.loads(self._item(configuration, kind, identifier(key))['data'])
         self.check(configuration)
         row = self._item(configuration, kind, identifier(key))
