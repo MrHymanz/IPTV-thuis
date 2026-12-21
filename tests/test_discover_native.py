@@ -180,6 +180,22 @@ class DiscoverNativeTests(VODFixture, unittest.TestCase):
         self.assertEqual(self.view.scope, 'saved')
         self.assertTrue(any(b['key'] == 'item-0' for b in self.view.buttons))
 
+    def test_global_search_opens_a_cached_title_and_series_audit_is_remote_accessible(self):
+        self.view.search(True);self.view.modal['search']='Film 01';self.view.search_action('Zoeken')
+        self.wait(lambda: self.view.modal is not None and 'options' in self.view.modal and not self.view.busy)
+        self.assertIn('Film',self.view.modal['options'][0][0])
+        self.key('Return');self.wait(lambda: self.view.detail is not None and not self.view.busy)
+        self.assertEqual(self.view.detail['id'],'1')
+        self.key('Escape');self.wait(lambda: not self.view.busy)
+        self.view.switch('series');self.wait(lambda: not self.view.busy)
+        self.view.open_detail(self.view.page['items'][0]);self.wait(lambda: not self.view.busy)
+        manager=Mock();self.services.catalog_management=manager
+        manager.series_status.return_value={'updated':1700000000,'comparison':'Alleen uitgezonden afleveringen','seasons':[{'season':1,'available':13,'missing':None}]}
+        self.view.series_availability(True)
+        self.wait(lambda: self.view.modal is not None and self.view.modal['title']=='Afleveringen en aanbod' and not self.view.busy)
+        manager.series_status.assert_called_once_with('30',refresh=True,compare=False)
+        self.assertTrue(any('Seizoen 1: 13' in label for label,_ in self.view.modal['options']))
+
     def test_failed_movie_starts_next_source_without_changing_title_identity(self):
         self.movies.append(dict(self.movies[0],stream_id=99,name='NL - Film 01 4K (2001)'))
         with self.store.connect() as db:

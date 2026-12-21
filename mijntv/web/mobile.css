@@ -83,3 +83,5 @@ dialog{max-height:calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-
 .continue-remove:disabled{opacity:.5}
 
 #vod-backup{clear:both;margin:20px 0;padding:14px;border:1px solid var(--line);border-radius:12px}#vod-backup summary{cursor:pointer;font-weight:600}.backup-match{display:grid;gap:6px;text-align:left;width:100%;padding:14px;margin:8px 0;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:10px;font:inherit}.backup-match .small-muted{font-size:12px;line-height:1.5}
+
+#global-search-dialog{width:min(720px,100%);max-height:92dvh;overflow:auto}#global-search-query{font-size:16px;width:100%;margin:12px 0}.global-search-group{margin:26px 0}.global-search-group .channel-row{width:100%;text-align:left}#vod-availability p{line-height:1.6}#vod-availability button{margin:4px 12px 4px 0}.topbar .brand{margin-right:auto}

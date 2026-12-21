@@ -473,12 +473,14 @@ async function loadVodBackups(item=vodSelected,generation=vodDetailGeneration){
 $('vod-backup-refresh').onclick=()=>loadVodBackups();
 $('backup-options').onclick=()=>{const library=request?.library;if(!library)return;closePlayer().then(()=>openVodDetail(library));};
 async function openVodDetail(item) {
+  const expectedSignature=item.signature||vodSignature;
   const generation=++vodDetailGeneration;vodSelected=null;vodVariants=[];vodBackupChoice=null;$('vod-backup-notice').textContent='';$('vod-backup-items').replaceChildren();$('vod-variant-wrap').hidden=true;$('vod-detail-title').textContent=item.title;$('vod-detail-kind').textContent=item.kind==='series'?'SERIE':'FILM';$('vod-detail-cover').replaceChildren(vodPoster(item));
-  for(const id of ['vod-detail-meta','vod-detail-cast','vod-detail-description'])$(id).textContent='';$('vod-detail-notice').textContent='Details ophalen…';$('vod-detail-actions').replaceChildren();$('vod-seasons').hidden=true;
+  for(const id of ['vod-detail-meta','vod-detail-cast','vod-detail-description'])$(id).textContent='';$('vod-detail-notice').textContent='Details ophalen…';$('vod-detail-actions').replaceChildren();$('vod-seasons').hidden=true;$('vod-availability').replaceChildren();
   if(!$('vod-detail').open)$('vod-detail').showModal();
   try {
-    const detail=await api('/api/mobile/vod/detail?'+new URLSearchParams({kind:item.kind,id:item.id,category:vodState[item.kind]?.category||''}));if(generation!==vodDetailGeneration||!$('vod-detail').open)return;
-    if(detail.signature!==vodSignature)throw Error('Het provideraccount is gewijzigd. Open het aanbod opnieuw.');
+    const detail=await api('/api/mobile/vod/detail?'+new URLSearchParams({kind:item.kind,id:item.id,category:item.fromSearch?'':(vodState[item.kind]?.category||'')}));if(generation!==vodDetailGeneration||!$('vod-detail').open)return;
+    if(detail.signature!==expectedSignature)throw Error('Het provideraccount is gewijzigd. Open het aanbod opnieuw.');
+    vodSignature=detail.signature;
     vodSelected={...detail,display_title:item.display_title||detail.title,category:item.category||''};
     vodVariants=detail.variants||[];$('vod-variant-wrap').hidden=vodVariants.length<2;
     $('vod-variant').replaceChildren(...vodVariants.map(variant=>new Option([variant.title,variant.source_name].filter(Boolean).join(' · '),variant.id)));$('vod-variant').value=detail.id;
@@ -490,6 +492,7 @@ async function openVodDetail(item) {
       const seasons=[...new Set((detail.episodes||[]).map(e=>e.season))].sort((a,b)=>a-b);$('vod-season').replaceChildren(...seasons.map(n=>new Option(n===0?'Specials':'Seizoen '+n,String(n))));
       const history=vodLocal('history').find(x=>x.kind==='series'&&x.id===item.id);if(seasons.includes(history?.episode?.season))$('vod-season').value=String(history.episode.season);
       $('vod-seasons').hidden=false;renderVodEpisodes();
+      loadSeriesAvailability(item.id,generation);
     }
   }catch(error){if(generation===vodDetailGeneration&&$('vod-detail').open){$('vod-detail-notice').textContent=error.message;$('vod-detail-actions').replaceChildren(action('Opnieuw proberen',()=>openVodDetail(item),'primary-button'));}}
 }
@@ -807,3 +810,58 @@ function rotateMobileCopy(){document.querySelectorAll('[data-copy]').forEach(e=>
 rotateMobileCopy();setInterval(()=>{if(!document.hidden)rotateMobileCopy();},120000);
 
 setInterval(()=>{if(document.hidden||vodLoading||!['#films','#series'].includes(location.hash))return;const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Amsterdam',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(p=>[p.type,p.value]));if(featuredDay&&featuredDay!==parts.year+'-'+parts.month+'-'+parts.day)loadVod(false,true);},60000);
+
+let globalSearchGeneration=0,globalSearchTimer=null;
+$('open-global-search').onclick=()=>{$('global-search-dialog').showModal();$('global-search-query').focus();};
+$('close-global-search').onclick=()=>{$('global-search-dialog').close();++globalSearchGeneration;};
+$('global-search-dialog').addEventListener('close',()=>{++globalSearchGeneration;clearTimeout(globalSearchTimer);});
+async function searchEverything(){
+  clearTimeout(globalSearchTimer);const generation=++globalSearchGeneration,q=$('global-search-query').value.trim();
+  if(q.length<2){$('global-search-notice').textContent='Typ minimaal twee tekens.';$('global-search-results').replaceChildren();return;}
+  $('global-search-notice').textContent='Zoeken…';
+  try{
+    const result=await api('/api/search?q='+encodeURIComponent(q));if(generation!==globalSearchGeneration)return;
+    const blocks=[],names={live:'Live tv',guide:'Programmagids',archive:'Terugkijken',movie:'Films',series:'Series',recording:'Opnames'};
+    for(const [kind,items] of Object.entries(result.groups)){
+      if(!items.length)continue;const section=element('section','global-search-group');section.append(element('h3','',names[kind]));
+      for(const item of items){
+        const row=action('',async()=>{
+          $('global-search-dialog').close();
+          if(['movie','series'].includes(kind))openVodDetail({...item,fromSearch:true});
+          else if(kind==='guide'){
+            if(!channels.length)await load();$('guide-channel').value=item.channel_id;openProgramme(item);
+          }else openPlayer({kind,id:item.id,...(kind==='archive'?{start:item.start}:{})});
+        },'channel-row');
+        const text=element('span','channel-copy');text.append(element('strong','',item.display_title||item.title));
+        if(item.channel||item.start)text.append(element('span','small-muted',(item.channel||'')+(item.start?' · '+date(item.start)+' '+clock(item.start):'')));
+        row.append(text);section.append(row);
+      }
+      blocks.push(section);
+    }
+    $('global-search-results').replaceChildren(...blocks);$('global-search-notice').textContent=(result.total?'':'Geen resultaten. ')+result.notice;
+  }catch(error){if(generation===globalSearchGeneration)$('global-search-notice').textContent=error.message;}
+}
+$('global-search-form').onsubmit=event=>{event.preventDefault();searchEverything();};
+$('global-search-query').oninput=()=>{clearTimeout(globalSearchTimer);++globalSearchGeneration;globalSearchTimer=setTimeout(searchEverything,350);};
+
+async function loadSeriesAvailability(id,generation=vodDetailGeneration,refresh=false,compare=false){
+  const target=$('vod-availability');target.textContent=refresh?'Deze serie vernieuwen…':'Afleveringen controleren…';
+  try{
+    const result=refresh?await api('/api/series-refresh',{id,compare,signature:vodSignature}):await api('/api/series-status?id='+encodeURIComponent(id)+'&compare='+(compare?'1':'0'));
+    if(generation!==vodDetailGeneration||!$('vod-detail').open)return;
+    if(result.signature!==vodSignature)throw Error('Het provideraccount is gewijzigd. Open de serie opnieuw.');
+    target.replaceChildren(element('p','small-muted','Providergegevens bijgewerkt: '+(result.updated?new Date(result.updated*1000).toLocaleString('nl-NL'):'nog onbekend')+' · '+result.versions+' versies'));
+    target.append(element('p','small-muted',result.comparison));
+    if(result.notice)target.append(element('p','small-muted',result.notice));
+    if(result.specials)target.append(element('p','small-muted',result.specials+' specials / afwijkende provideritems beschikbaar.'));
+    for(const season of result.seasons)target.append(element('p','small-muted','Seizoen '+season.season+': '+season.available+' afleveringen beschikbaar'+(season.expected!==null?' · '+season.missing+' ontbreken volgens TMDB-nummering':'')));
+    if(refresh&&!compare){
+      const detail=await api('/api/mobile/vod/detail?kind=series&id='+encodeURIComponent(id));
+      if(generation!==vodDetailGeneration)return;vodSelected={...vodSelected,...detail};
+      const seasons=[...new Set(detail.episodes.map(e=>e.season))].sort((a,b)=>a-b),selected=$('vod-season').value;
+      $('vod-season').replaceChildren(...seasons.map(n=>new Option(n===0?'Specials':'Seizoen '+n,String(n))));
+      if(seasons.includes(Number(selected)))$('vod-season').value=selected;renderVodEpisodes();
+    }
+    target.append(action('Alleen deze serie vernieuwen',()=>loadSeriesAvailability(id,generation,true,false),'text-button'),action('Vergelijken met TMDB',()=>loadSeriesAvailability(id,generation,false,true),'text-button'));
+  }catch(error){if(generation===vodDetailGeneration)target.textContent=error.message;}
+}

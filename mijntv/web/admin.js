@@ -387,3 +387,58 @@ $('kodi-once').onclick = async () => {
     await loadKodi().catch(() => {});
   }
 };
+
+let inspectedVod=null,sourceTimer=null,networkTimer=null;
+$('vod-source-search').onsubmit=async event=>{
+  event.preventDefault();clearTimeout(sourceTimer);
+  try{
+    const kind=$('vod-source-kind').value,result=await api('/api/search?q='+encodeURIComponent($('vod-source-query').value));
+    const titles=result.groups[kind]||[];
+    $('vod-source-titles').replaceChildren(...titles.map(item=>button(item.display_title||item.title,()=>inspectVod(kind,item.id))));
+    $('vod-source-notice').textContent=titles.length?'Kies een titel om de versies te bekijken.':'Geen titel gevonden in het opgehaalde, vrijgegeven aanbod.';
+  }catch(error){message(error.message,true);}
+};
+async function inspectVod(kind,id){
+  inspectedVod={kind,id};clearTimeout(sourceTimer);
+  try{
+    const result=await api('/api/vod-sources?kind='+kind+'&id='+encodeURIComponent(id));
+    if(inspectedVod?.kind!==kind||inspectedVod?.id!==id)return;
+    $('vod-source-notice').textContent=result.notice+' '+(result.job.message||'');
+    const stamp=value=>value?new Date(value*1000).toLocaleString('nl-NL'):'nog niet vastgelegd';
+    $('vod-source-items').replaceChildren(...result.items.map(item=>{
+      const row=document.createElement('div');row.className='row';
+      const copy=title(item.title,item.source_name+' · '+item.state+' · gestart: '+stamp(item.last_success)+' · fout: '+stamp(item.last_failure)+' · starts: '+item.successes+' · fouten: '+item.failures+(item.last_probe?' · test: '+item.probe_status+' ('+stamp(item.last_probe)+')':''));
+      const actions=document.createElement('div');actions.className='actions';
+      actions.append(button('Bereikbaarheid testen',async()=>{try{await api('/api/vod-sources/probe',{kind,id:item.id,signature:result.signature});inspectVod(kind,id);}catch(e){message(e.message,true);}}),button(item.blocked?'Weer toestaan':'Deze versie uitsluiten',async()=>{try{await api('/api/vod-sources/block',{kind,id:item.id,blocked:!item.blocked,signature:result.signature});inspectVod(kind,id);}catch(e){message(e.message,true);}}));
+      row.append(copy,actions);return row;
+    }));
+    if(result.job.state==='working')sourceTimer=setTimeout(()=>inspectVod(kind,id),2000);
+  }catch(error){message(error.message,true);}
+}
+async function loadNetwork(){
+  clearTimeout(networkTimer);
+  const state=await api('/api/network');
+  $('network-scan').disabled=!state.available||!state.wifi_available||state.job?.state==='working';
+  $('network-test').disabled=!state.available||state.job?.state==='working';
+  $('network-status').textContent=state.message||state.job?.message||(state.wifi_available?'Kies een netwerk of voer een verbindingstest uit.':'Geen wifi-adapter gevonden. De bekabelde verbinding blijft beschikbaar.');
+  $('network-connections').replaceChildren(...(state.networks||[]).filter(n=>n.connected).map(n=>title(n.name,(n.type==='wifi'?'Wifi':'Kabel')+' · '+(n.address||'adres wordt opgehaald')+(n.strength!==null&&n.strength!==undefined?' · signaal '+n.strength+'%':''))));
+  const selected=$('network-service').value,wifi=(state.networks||[]).filter(n=>n.type==='wifi');
+  $('network-service').replaceChildren(new Option('Kies een wifi-netwerk',''),...wifi.map(n=>new Option(n.name+(n.strength!==null?' · '+n.strength+'%':'')+(n.connected?' · verbonden':''),n.id)));
+  if(wifi.some(n=>n.id===selected))$('network-service').value=selected;
+  $('network-service').disabled=!wifi.length||state.job?.state==='working';
+  $('network-connect-button').disabled=!wifi.length||state.job?.state==='working';
+  if(state.job?.state==='working')networkTimer=setTimeout(()=>loadNetwork().catch(networkLost),2500);
+}
+function networkLost(){ $('network-status').textContent='De beheerverbinding is onderbroken. Bij een netwerkwissel kan het adres veranderen. Bekijk het actuele adres in het tv-zijmenu en open het beheer opnieuw.'; }
+async function networkAction(data){
+  try{await api('/api/network',data);await loadNetwork();}catch(e){message(e.message,true);}
+}
+$('network-refresh').onclick=()=>loadNetwork().catch(e=>message(e.message,true));
+$('network-scan').onclick=()=>networkAction({action:'scan'});
+$('network-test').onclick=()=>networkAction({action:'test'});
+$('network-connect').onsubmit=event=>{
+  event.preventDefault();const service=$('network-service').value;if(!service)return;
+  if(!confirm('Deze pc met het gekozen wifi-netwerk verbinden? Het beheeradres kan veranderen.'))return;
+  const password=$('network-password').value;$('network-password').value='';
+  networkAction({action:'connect',service,password});
+};

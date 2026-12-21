@@ -400,3 +400,27 @@ stream stopt voordat de volgende start; accountreserveringen en opnamevoorrang
 blijven gelden. Een falende bron krijgt een uur lagere voorkeur. Voortgang blijft
 gekoppeld aan de gekozen titel/aflevering. Bron-ID en accountrol worden gelogd;
 streamadressen en inloggegevens worden niet gelogd.
+
+### Zoeken, bronbeheer en serieaanbod
+
+**Alles zoeken** staat bovenaan de mobiele site en in Ontdekken op de tv. De
+zoekfunctie combineert vrijgegeven films en series, favoriete livezenders,
+lokaal beschikbare gids/terugkijkprogramma’s en afspeelbare opnames. Er worden
+geen grote providerlijsten tijdens het typen gedownload; per onderdeel verschijnen
+maximaal twaalf resultaten. De bestaande zoekfunctie binnen Films/Series blijft.
+
+In het beheer staat **Bronstatus films en series**. Kies een titel om de versies,
+waargenomen starts, fouten en laatste bereikbaarheidstest te zien. Een versie
+uitsluiten geldt uitsluitend binnen het betreffende provideraccount. Bij series
+worden ook de afleveringen van die versie uitgesloten van de bronkeuze. Een
+brontest gebruikt de bestaande lage prioriteit van `primary-check` en stopt zodra
+een kijker/opname het account nodig heeft. Een ontvangen blok data bewijst alleen
+bereikbaarheid, niet dat de hele film of serie probleemloos afspeelt.
+
+Bij een serie staat **Afleveringen en aanbod**: de laatste providerupdate, de
+beschikbare afleveringen per seizoen en een knop om alleen deze serie te
+vernieuwen. Een optionele TMDB-vergelijking gebruikt de bestaande sleutel en een
+cache van 24 uur. Alleen expliciet gekoppelde series en uitgezonden afleveringen
+worden vergeleken; toekomstige afleveringen worden niet als ontbrekend geteld.
+De vergelijking garandeert niet dat ontbrekende afleveringen bij de provider
+beschikbaar zijn.

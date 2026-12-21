@@ -17,6 +17,9 @@ from .epg import EPG
 from .display import Display
 from .audio import Audio
 from .kodi import KodiBoot
+from .network_control import NetworkControl
+from .search import UnifiedSearch
+from .catalog_management import CatalogManagement
 from .recordings import Recordings
 from .streams import StreamHub
 from .mobile import MobilePlayback
@@ -70,12 +73,16 @@ class AdminServer(ThreadingHTTPServer):
         self.previews.mobile = self.mobile
         self.library = Library(store, self.vod, self.recordings, self.mobile)
         self.artwork_warmer = ArtworkWarmer(self.artwork)
+        self.search = UnifiedSearch(store,self.vod,self.recordings)
+        self.catalog_management = CatalogManagement(self.vod,self.streams,self.artwork)
+        self.network_control = NetworkControl()
         from .reliability import Reliability
         self.reliability=Reliability(store)
         self.account_health=AccountHealth(store)
         self.logos.start()
 
     def server_close(self):
+        if hasattr(self,'catalog_management'):self.catalog_management.close()
         if hasattr(self,'reliability'):self.reliability.close()
         if hasattr(self,'account_health'):self.account_health.close()
         if hasattr(self, 'previews'):
@@ -246,6 +253,14 @@ class Handler(BaseHTTPRequestHandler):
                             break
                         self.wfile.write(chunk)
                         remaining -= len(chunk)
+            elif parts.path == '/api/search':
+                self.reply(200,self.server.search.search(params.get('q',[''])[0]))
+            elif parts.path == '/api/vod-sources':
+                self.reply(200,self.server.catalog_management.sources(params.get('kind',['movie'])[0],params.get('id',[''])[0]))
+            elif parts.path == '/api/series-status':
+                self.reply(200,self.server.catalog_management.series_status(params.get('id',[''])[0],compare=params.get('compare',['1'])[0]=='1'))
+            elif parts.path == '/api/network':
+                self.reply(200,self.server.network_control.request())
             elif parts.path == '/api/system/kodi':
                 self.reply(200, KodiBoot(store).status())
             elif parts.path == '/api/audio':
@@ -297,6 +312,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get('Content-Length', '0'))
             limit = 256*1024 if path.startswith('/api/mobile-library') or path == '/api/mobile/library/import' else 16384 if path.startswith(('/api/mobile/', '/api/artwork-settings')) else MAX_PLAYLIST if path == '/api/import/file' else MAX_PLAYLIST * 2
+            if path.startswith(('/api/network','/api/vod-sources','/api/series-refresh')):limit=16384
             if not 0 < length <= limit:
                 self.reply(413, {'error': 'Aanvraag te groot.' if path.startswith(('/api/mobile/', '/api/artwork-settings')) else 'Upload te groot (maximaal 512 MB M3U).'}); return
             if path == '/api/import/file':
@@ -383,6 +399,19 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.display.save(current['resolution'], current['margin'],
                                          overscan_x=data['overscan_x'], overscan_y=data['overscan_y'])
                 result['native'] = self.server.display.native
+            elif path == '/api/network':
+                action=data.get('action')
+                if action not in ('scan','connect','test'):raise ValueError('Onbekende netwerkopdracht.')
+                result.update(self.server.network_control.request(action,**{k:data[k] for k in ('service','password') if k in data}))
+            elif path == '/api/vod-sources/block':
+                if data.get('signature')!=self.server.vod.configuration()[2][:16]:raise ValueError('Het provideraccount is gewijzigd. Open de titel opnieuw.')
+                self.server.vod.block_source(data.get('kind'),data.get('id'),data.get('blocked'))
+            elif path == '/api/vod-sources/probe':
+                if data.get('signature')!=self.server.vod.configuration()[2][:16]:raise ValueError('Het provideraccount is gewijzigd. Open de titel opnieuw.')
+                result['job']=self.server.catalog_management.probe(data.get('kind'),data.get('id'))
+            elif path == '/api/series-refresh':
+                if data.get('signature')!=self.server.vod.configuration()[2][:16]:raise ValueError('Het provideraccount is gewijzigd. Open de titel opnieuw.')
+                result.update(self.server.catalog_management.series_status(data.get('id'),refresh=True,compare=data.get('compare') is True))
             elif path == '/api/system/kodi':
                 result.update(KodiBoot(store).request())
             elif path == '/api/audio':

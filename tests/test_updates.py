@@ -154,6 +154,19 @@ class UpdateTests(unittest.TestCase):
         self.updater.run=Mock(side_effect=command)
         return folder
 
+    def test_launcher_is_active_before_new_app_and_restored_on_rollback(self):
+        folder=self.setup_install();(self.base/'run-tv.sh').write_text('old launcher')
+        original=self.updater.run.side_effect;observed=[]
+        def command(args,timeout=180):
+            if args==['systemctl','start','iptv-thuis.service']:observed.append((self.base/'run-tv.sh').read_text())
+            return original(args,timeout)
+        self.updater.run.side_effect=command
+        self.updater.healthy=Mock(side_effect=[False,True])
+        with patch.object(updates.subprocess,'run'),self.assertRaises(RuntimeError):
+            self.updater.install(self.revision,folder,'image')
+        self.assertEqual(observed,['new code','old launcher'])
+        self.assertEqual((self.base/'run-tv.sh').read_text(),'old launcher')
+
     def test_second_guard_prevents_restart_when_recording_appears_during_build(self):
         self.recording('recording',0,9999999999)
         with self.assertRaises(updates.Deferred):

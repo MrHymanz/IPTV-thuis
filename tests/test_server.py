@@ -49,6 +49,17 @@ class ServerTests(unittest.TestCase):
         connection.close()
         return status, result
 
+    def test_management_routes_require_admin_and_csrf(self):
+        for path in ('/api/network','/api/search?q=test','/api/vod-sources?kind=movie&id=7','/api/series-status?id=7'):
+            self.assertEqual(self.request('GET',path,auth=False)[0],401)
+        for path in ('/api/network','/api/vod-sources/block','/api/vod-sources/probe','/api/series-refresh'):
+            self.assertEqual(self.request('POST',path,{},auth=False)[0],401)
+            self.assertEqual(self.request('POST',path,{},custom=False)[0],403)
+            self.assertEqual(self.request('POST',path,{},origin='https://other.invalid')[0],403)
+        with patch.object(self.server.network_control,'request',return_value={'accepted':True}) as request:
+            self.assertEqual(self.request('POST','/api/network',{'action':'connect','service':'wifi_a_b_managed_psk','password':'private-test-password'})[0],200)
+            request.assert_called_once_with('connect',service='wifi_a_b_managed_psk',password='private-test-password')
+
     def test_kodi_route_requires_admin_and_csrf(self):
         self.assertEqual(self.request('GET', '/api/system/kodi', auth=False)[0], 401)
         self.assertEqual(self.request('POST', '/api/system/kodi', {}, auth=False)[0], 401)

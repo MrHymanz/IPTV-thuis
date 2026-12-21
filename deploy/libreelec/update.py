@@ -178,6 +178,28 @@ class Updater:
                     folder / 'deploy/libreelec/Dockerfile', '-t', image, folder, timeout=3600)
         return folder, image
 
+    def install_network_control(self, folder):
+        source = folder / 'deploy/libreelec/host-network.py'
+        if not source.exists():
+            return
+        units = Path('/storage/.config/system.d')
+        unit_source = folder / 'deploy/libreelec/iptv-network-control.service'
+        destination = self.base / 'host-network.py'
+        unit = units / 'iptv-network-control.service'
+        if destination.exists() and unit.exists() and destination.read_bytes()==source.read_bytes() and unit.read_bytes()==unit_source.read_bytes():
+            try:
+                if self.run(['systemctl','is-active','iptv-network-control.service'])=='active':return
+            except RuntimeError:pass
+        temporary = self.base / 'host-network.py.new'
+        shutil.copyfile(source, temporary);temporary.chmod(0o700)
+        temporary.replace(self.base / 'host-network.py')
+        units = Path('/storage/.config/system.d')
+        units.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(folder / 'deploy/libreelec/iptv-network-control.service', units / 'iptv-network-control.service')
+        self.run(['systemctl', 'daemon-reload'])
+        self.run(['systemctl', 'enable', '--now', 'iptv-network-control.service'])
+        self.run(['systemctl', 'restart', 'iptv-network-control.service'])
+
     def install(self, revision, folder, image):
         if (self.base / 'kodi-once').exists():
             raise Deferred('Er is een eenmalige Kodi-start aangevraagd.')
@@ -189,6 +211,9 @@ class Updater:
         renamed = False
         snapshot_ready = False
         old_state = dict(self.state)
+        launcher = self.base / 'run-tv.sh'
+        old_launcher = launcher.read_bytes() if launcher.exists() else None
+        launcher_changed = False
         snapshot = self.base / 'database-before-update.sqlite'
         # Kept on the same private, local data partition; never uploaded.
         try:
@@ -216,6 +241,13 @@ class Updater:
                                env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
             except (subprocess.SubprocessError, OSError):
                 raise RuntimeError('De nieuwe tv-container kon niet worden aangemaakt.') from None
+            # Stage the native launcher before starting the new service. Copying
+            # it only after health leaves the old shell active until a reboot.
+            launcher_source = folder / 'deploy/libreelec/run-tv.sh'
+            if launcher_source.exists():
+                temporary = self.base / 'run-tv.sh.new'
+                shutil.copyfile(launcher_source, temporary);temporary.chmod(0o700)
+                temporary.replace(launcher);launcher_changed = True
             self.run(['systemctl', 'start', 'iptv-thuis.service'])
             if not self.healthy():
                 raise RuntimeError('De nieuwe tv-app startte niet gezond op.')
@@ -226,12 +258,18 @@ class Updater:
                 shutil.copyfile(folder / 'deploy/libreelec' / source, temporary)
                 temporary.chmod(0o700)
                 temporary.replace(destination)
+            self.install_network_control(folder)
             self.state = {'revision': revision, 'updated_at': int(time.time())}
             write_json(self.state_path, self.state)
             print('Update geïnstalleerd: ' + revision[:12], flush=True)
         except Exception:
             if stopped:
                 self.run(['systemctl', 'stop', 'iptv-thuis.service'])
+                if launcher_changed:
+                    if old_launcher is None:launcher.unlink(missing_ok=True)
+                    else:
+                        temporary = self.base / 'run-tv.sh.rollback'
+                        temporary.write_bytes(old_launcher);temporary.chmod(0o700);temporary.replace(launcher)
                 if renamed:
                     try:
                         self.docker('rename', 'iptv-thuis-tv', failed)
@@ -267,6 +305,13 @@ class Updater:
             active = ''
         if active != 'active':
             raise Deferred('De tv-service is niet actief; automatisch openen wordt overgeslagen.')
+        # The previous updater could install this application before learning
+        # about the new host service. Complete that bootstrap on its next check.
+        installed = self.state.get('revision','')
+        if SHA.fullmatch(installed):
+            folder = self.base / 'updates' / installed
+            if (folder / 'deploy/libreelec/host-network.py').exists():
+                self.install_network_control(folder)
         revision = self.candidate()
         if not self.idle():
             raise Deferred('Er loopt een opname of er begint er binnen tien minuten een.')

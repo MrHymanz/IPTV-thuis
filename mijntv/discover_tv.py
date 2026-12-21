@@ -8,6 +8,7 @@ import tkinter as tk
 
 from .maintenance import BACKGROUND_STARTUP_DELAY
 from .tv_catalog import TVCatalogCache
+from .search import UnifiedSearch
 from .tv_vod import NativeVOD, resume_position, episode_after, track_options
 
 BG, PANEL, TILE, TEXT, MUTED, GOLD = '#0c1722', '#0e1e32', '#1c2c3a', '#f5f7fa', '#b6c7d4', '#ffce66'
@@ -536,14 +537,83 @@ class DiscoverTV:
         self.focus = 'episode-0'
         self.draw()
 
-    def search(self):
+    def search(self, everywhere=False):
         self.modal_return_focus = self.focus
-        self.modal = {'title': 'Zoeken op titel', 'search': self.query, 'index': 0, 'physical': False}
+        self.modal = {'title': 'Alles zoeken' if everywhere else 'Zoeken op titel', 'search': '' if everywhere else self.query, 'index': 0, 'physical': False, 'everywhere':everywhere}
         self.draw()
+
+    def search_everywhere(self, query):
+        self.modal=None;self.busy=True;self.notice='Zoeken in alle onderdelen…'
+        def work():return UnifiedSearch(self.services.vod.store,self.services.vod,self.services.recordings).search(query)
+        def ready(result,error):
+            self.busy=False
+            if error:self.notice=error
+            else:
+                labels={'live':'Live tv','guide':'Gids','archive':'Terugkijken','movie':'Film','series':'Serie','recording':'Opname'}
+                choices=[]
+                for kind,items in result['groups'].items():
+                    for item in items:
+                        text=labels[kind]+' · '+(item.get('display_title') or item['title'])
+                        if item.get('start'):text+=' · '+time.strftime('%d-%m %H:%M',time.localtime(item['start']))
+                        choices.append((text,lambda item=item: self.open_search_result(item)))
+                self.notice=result['notice']
+                self.open_modal('Zoekresultaten: '+query,choices or [('Geen resultaten',lambda: self.search(True))])
+            self.draw()
+        self.submit(work,ready);self.draw()
+
+    def open_search_result(self, item):
+        kind=item['kind'];self.modal=None
+        if kind in ('movie','series'):
+            self.kind=kind;self.category=self.query='';self.offset=0;self.scope='catalog'
+            self.page=dict(self.page,items=[],featured=[],total=0)
+            self.unified_return=True;self.open_detail(item)
+            return
+        index=next((i for i,c in enumerate(self.tv.channels) if c['id']==item.get('channel_id',item.get('id'))),None)
+        if kind=='recording':self.hide();self.tv.play_recorded_item(item)
+        elif index is not None:
+            self.hide();self.tv.close_menu();self.tv.selected=index
+            if kind=='archive':self.tv.panel_channel=item['channel_id'];self.tv.play_catchup(item)
+            elif kind=='guide':self.tv.open_panel('guide')
+            else:self.tv.choose(index)
+        else:self.notice='Deze zender is niet meer beschikbaar.';self.draw()
+
+    def series_availability(self, refresh=False, compare=False):
+        if not self.detail or self.detail['kind']!='series':return
+        manager=getattr(self.services,'catalog_management',None)
+        if not manager:self.notice='Seriebeheer is hier niet beschikbaar.';self.draw();return
+        key=self.detail['id'];self.busy=True;self.notice='Serieaanbod controleren…'
+        def work():
+            status=manager.series_status(key,refresh=refresh,compare=compare)
+            detail=self.services.vod.detail('series',key) if refresh else None
+            return status,detail
+        def ready(value,error):
+            self.busy=False
+            if error:self.notice=error
+            else:
+                status,detail=value
+                if detail:
+                    self.detail.update(detail)
+                    seasons={e['season'] for e in detail.get('episodes',[])}
+                    if self.season not in seasons:self.season=min(seasons,default=1);self.episode_offset=0
+                stamp=time.strftime('%d-%m %H:%M',time.localtime(status['updated'])) if status['updated'] else 'onbekend'
+                options=[('Bijgewerkt: '+stamp,lambda:self.series_availability()),
+                    ('Alleen deze serie vernieuwen',lambda:self.series_availability(True)),
+                    ('Vergelijken met TMDB',lambda:self.series_availability(False,True))]
+                if status.get('specials'):options.append(('Specials / afwijkende items: '+str(status['specials']),lambda:self.set_season(0)))
+                for season in status['seasons']:
+                    label='Seizoen '+str(season['season'])+': '+str(season['available'])+' beschikbaar'
+                    if season['missing'] is not None:label+=' · '+str(season['missing'])+' ontbreken volgens TMDB'
+                    options.append((label,lambda n=season['season']:self.set_season(n)))
+                self.notice=status['comparison'];self.open_modal('Afleveringen en aanbod',options)
+            self.draw()
+        self.submit(work,ready);self.draw()
 
     def search_action(self, char):
         if char == 'Zoeken':
-            self.set_filter('query', self.modal['search'].strip())
+            if self.modal.get('everywhere'):
+                self.search_everywhere(self.modal['search'].strip())
+            else:
+                self.set_filter('query', self.modal['search'].strip())
         elif char == 'Wissen':
             self.modal['search'] = self.modal['search'][:-1]
         else:
@@ -615,7 +685,7 @@ class DiscoverTV:
                     self.search_action('Zoeken' if self.modal.get('physical') else chars[index])
                 elif key == 'space':
                     self.search_action('Spatie' if self.modal.get('physical') else chars[index])
-                elif getattr(event, 'char', '') and event.char.isprintable() and len(self.modal['search']) < 160:
+                elif getattr(event, 'char', '') and event.char.isprintable() and len(self.modal['search']) < (120 if self.modal.get('everywhere') else 160):
                     self.modal['physical'] = True
                     self.modal['search'] += event.char
                 self.draw()
@@ -664,6 +734,8 @@ class DiscoverTV:
                 self.notice = 'Geannuleerd.'
             elif self.detail:
                 self.detail = None
+                if getattr(self,'unified_return',False):
+                    self.unified_return=False;self.refresh()
                 self.focus = getattr(self, 'return_focus', 'tab-'+self.kind)
                 self.submit(self.services.library.snapshot, self.library_loaded)
             elif self.grid_mode and self.scope == 'catalog':
@@ -884,6 +956,7 @@ class DiscoverTV:
             for i, (kind, title) in enumerate((('movie', 'Films'), ('series', 'Series'), ('youtube', 'YouTube'))):
                 self.button('tab-'+kind, (330+i*205, 82, 185, 60), title, lambda kind=kind: self.switch(kind), self.kind == kind)
             if self.kind != 'youtube':
+                self.button('all-search', (965, 82, 255, 60), 'Alles zoeken', lambda: self.search(True))
                 self.button('search', (1240, 82, 255, 60), 'Zoeken', self.search)
                 self.button('saved', (1515, 82, 350, 60), 'Mijn kijklijst', self.show_saved, self.scope == 'saved')
             if self.kind == 'youtube':
@@ -1006,7 +1079,8 @@ class DiscoverTV:
         self.button('versions', (1500, 463, 365, 58), 'Andere versies', lambda: self.filters('versions'), small=True)
         prefs = self.library.get('profile', {}).get('preferences', {})
         self.button('subtitles', (330, 540, 550, 54), 'Ondertitels: '+('uit' if prefs.get('subtitle_language') == 'off' else 'Nederlands'), self.toggle_subtitles, small=True)
-        self.text(915, 553, 'Originele audio · Taal wisselen tijdens kijken met ↓', 20, MUTED, 930)
+        self.text(915, 553, 'Originele audio · Taal wisselen met ↓', 18, MUTED, 540)
+        if series:self.button('availability', (1500,540,365,54), 'Afleveringen en aanbod', self.series_availability, small=True)
         if series:
             episodes = self.episodes()
             for i, episode in enumerate(episodes[self.episode_offset:self.episode_offset+5]):

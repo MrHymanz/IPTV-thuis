@@ -83,6 +83,14 @@ class VOD:
                 CREATE TABLE IF NOT EXISTS vod_backdrops (
                     signature TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, url TEXT NOT NULL,
                     PRIMARY KEY(signature,kind,id));
+                CREATE TABLE IF NOT EXISTS vod_source_observations (
+                    signature TEXT NOT NULL,kind TEXT NOT NULL,id TEXT NOT NULL,
+                    last_success REAL NOT NULL DEFAULT 0,last_failure REAL NOT NULL DEFAULT 0,
+                    failures INTEGER NOT NULL DEFAULT 0,last_probe REAL NOT NULL DEFAULT 0,
+                    probe_status TEXT NOT NULL DEFAULT '',PRIMARY KEY(signature,kind,id));
+                CREATE TABLE IF NOT EXISTS vod_source_blocks (
+                    signature TEXT NOT NULL,kind TEXT NOT NULL,id TEXT NOT NULL,
+                    PRIMARY KEY(signature,kind,id));
                 CREATE TABLE IF NOT EXISTS vod_source_health (
                     signature TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL,
                     failed_until REAL NOT NULL, successes INTEGER NOT NULL DEFAULT 0,
@@ -529,6 +537,7 @@ class VOD:
                 if left.startswith(('tmdb:', 'imdb:')) and right.startswith(('tmdb:', 'imdb:')) and left != right:
                     continue
                 sources.append(other)
+                if other.get('notice'):partial=True
             except ValueError:
                 partial = True
         episodes, placeholders = {}, 0
@@ -670,6 +679,22 @@ class VOD:
         # Only public title identity is ever sent to TMDB, never provider URLs.
         return configuration, {k:raw.get(k) for k in ('kind', 'title', 'year', 'imdb_id', 'tmdb_id')}
 
+    def source_blocked(self, kind, key):
+        configuration = self.configuration()
+        row = self._item(configuration,kind,identifier(key))
+        with self.store.connect() as db:
+            return bool(db.execute("SELECT 1 FROM vod_source_blocks WHERE signature=? AND ((kind=? AND id=?) OR (kind='series' AND id=?))",
+                (configuration[2],kind,str(key),row['category'] if kind=='episode' else '')).fetchone())
+
+    def block_source(self, kind, key, blocked):
+        if kind not in ('movie','series','episode') or not isinstance(blocked,bool):raise ValueError('Ongeldige broninstelling.')
+        configuration = self.configuration();self._item(configuration,kind,identifier(key))
+        with self.store.connect() as db:
+            if blocked:db.execute('INSERT OR IGNORE INTO vod_source_blocks VALUES (?,?,?)',(configuration[2],kind,str(key)))
+            else:
+                db.execute('DELETE FROM vod_source_blocks WHERE signature=? AND kind=? AND id=?',(configuration[2],kind,str(key)))
+                db.execute('UPDATE vod_source_health SET failed_until=0 WHERE signature=? AND kind=? AND id=?',(configuration[2],kind,str(key)))
+
     def source_ids(self, kind, key):
         configuration = self.configuration()
         row = self._item(configuration, kind, identifier(key))
@@ -687,6 +712,9 @@ class VOD:
         configuration = self.configuration()
         self._item(configuration, kind, identifier(key))
         with self.store.connect() as db:
+            db.execute('INSERT OR IGNORE INTO vod_source_observations(signature,kind,id) VALUES (?,?,?)', (configuration[2],kind,str(key)))
+            column = 'last_success' if success else 'last_failure'
+            db.execute('UPDATE vod_source_observations SET '+column+'=?,failures=failures+? WHERE signature=? AND kind=? AND id=?', (time.time(),int(not success),configuration[2],kind,str(key)))
             db.execute("""INSERT INTO vod_source_health VALUES (?,?,?,?,?)
                 ON CONFLICT(signature,kind,id) DO UPDATE SET
                 failed_until=excluded.failed_until,successes=successes+excluded.successes""",
@@ -696,7 +724,7 @@ class VOD:
         configuration = self.configuration()
         if signature != configuration[2][:16]:
             raise ValueError('Het provideraccount is gewijzigd. Open de titel opnieuw.')
-        keys = [k for k in self.source_ids(kind, key) if k not in excluded]
+        keys = [k for k in self.source_ids(kind, key) if k not in excluded and not self.source_blocked(kind,k)]
         if not keys:
             raise ValueError('Geen andere bron voor deze film of aflevering beschikbaar.')
         with self.store.connect() as db:

@@ -37,3 +37,9 @@ cp "$SCRIPT_DIR/iptv-update.timer" /storage/.config/system.d/iptv-update.timer
 systemctl daemon-reload
 systemctl enable --now iptv-update.timer
 printf '%s\n' 'Automatische updates ingeschakeld. Eerste controle volgt na de opstartwachttijd.'
+
+cp "$SCRIPT_DIR/host-network.py" /storage/iptv-thuis/host-network.py
+chmod 700 /storage/iptv-thuis/host-network.py
+cp "$SCRIPT_DIR/iptv-network-control.service" /storage/.config/system.d/iptv-network-control.service
+systemctl daemon-reload
+systemctl enable --now iptv-network-control.service

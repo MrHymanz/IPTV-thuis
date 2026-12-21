@@ -120,3 +120,26 @@ systemctl disable --now iptv-update.timer
 ```
 
 De updater verwijdert geen opnames en ruimt geen willekeurige Docker-images op. Houd minimaal 4 GB plus de grootte van de database vrij voor build, backup en herstel. De databasebackup bevat privégegevens, staat uitsluitend lokaal en hoort niet in Git. De installer ondersteunt voorlopig de bestaande LibreELEC Generic x86_64-opzet, met Docker-add-on, Python 3 en systemd; installeer per familielid eerst de tv-app en hun eigen account.
+
+## Wifi en netwerk vanuit het beheer
+
+De aparte `iptv-network-control.service` gebruikt ConnMan op de LibreELEC-host.
+De app praat via `/storage/iptv-thuis/host-network.sock` (alleen root, modus 0600).
+De standaard container-mount van `/storage` is voldoende; er wordt geen host-D-Bus
+of Docker-socket aan de webapp toegevoegd. `install-updates.sh` installeert de
+service. De bijgewerkte updater doet hetzelfde bij installatie; oudere updaters
+ronden deze eenmalige hostinstallatie af bij hun eerstvolgende controle.
+
+Onder **Wifi en netwerk** kun je status/adressen bekijken, wifi inschakelen en
+scannen, met een zichtbaar thuisnetwerk verbinden en een algemene internet/DNS-test
+starten. Voor beveiligde wifi gaat het wachtwoord via het interactieve ConnMan-agent
+naar ConnMan; de app bewaart of logt het niet. ConnMan beheert zelf de opgeslagen
+verbinding. Zakelijke wifi met gebruikersnaam/certificaten blijft via Kodi lopen.
+Een verbindingstaak wordt geaccepteerd voordat het netwerk kan veranderen. De
+browser meldt hoe het nieuwe beheeradres in het tv-zijmenu terug te vinden is.
+Bekabelde verbindingen, VPN en IP/DNS-instellingen worden niet door deze bediening
+uitgeschakeld of overschreven.
+
+De updater plaatst de nieuwe `run-tv.sh` vóór het starten van de nieuwe app en
+herstelt de oude launcher bij rollback. Daardoor kan een nieuw opstartonderdeel,
+zoals de eenmalige Kodi-knop, direct actief worden zonder extra OS-herstart.
