@@ -65,10 +65,20 @@ def connect(service, password):
     # ConnMan's readline agent needs a real controlling terminal, including
     # when launched from the threaded systemd service. Avoid preexec_fn in
     # that threaded parent; the fresh interpreter attaches its tty then execs.
-    process = subprocess.Popen([sys.executable, __file__, '--connman-agent'],
-        stdin=slave, stdout=slave, stderr=slave, close_fds=True, start_new_session=True,
-        env=dict(os.environ, TERM='dumb'))
-    os.close(slave)
+    # LibreELEC's interactive connmanctl can segfault in systemd's C.UTF-8
+    # locale. Use C for this process only, preserving UTF-8 bytes through
+    # readline instead of converting high-bit password characters to Meta keys.
+    config = os.memfd_create('iptv-readline', os.MFD_CLOEXEC)
+    os.write(config,b'set input-meta on\nset convert-meta off\nset output-meta on\n')
+    os.lseek(config,0,os.SEEK_SET)
+    try:
+        process = subprocess.Popen([sys.executable, __file__, '--connman-agent'],
+            stdin=slave, stdout=slave, stderr=slave, close_fds=True, start_new_session=True,
+            pass_fds=(config,), env=dict(os.environ, TERM='dumb', LANG='C', LC_ALL='C',
+                                         INPUTRC='/proc/self/fd/'+str(config)))
+    finally:
+        os.close(config)
+        os.close(slave)
     stage='agent-start'
     try:
         os.write(master, b'agent on\n')

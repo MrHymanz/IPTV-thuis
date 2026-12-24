@@ -48,6 +48,8 @@ class NetworkControlTests(unittest.TestCase):
             executable.write_text('''#!/usr/bin/python3
 import sys,os,termios,fcntl,struct
 # A password prompt must be able to access the controlling terminal.
+assert os.environ['LC_ALL']=='C' and os.environ['LANG']=='C'
+assert 'set convert-meta off' in open(os.environ['INPUTRC']).read()
 with open('/dev/tty','rb',buffering=0) as tty:
  assert os.tcgetpgrp(tty.fileno())==os.getpgrp()
  assert struct.unpack('HHHH',fcntl.ioctl(tty.fileno(),termios.TIOCGWINSZ,b'\\0'*8))[1]>0
@@ -55,13 +57,13 @@ assert input()=="agent on"
 print("Agent registered",flush=True)
 assert input()=="connect wifi_a_b_managed_psk"
 print("Passphrase? ",end="",flush=True)
-assert input()=="test pass with spaces"
+assert input()=="test páss with spaces"
 print("Connected wifi_a_b_managed_psk",flush=True)
 input()
 ''')
             executable.chmod(0o700)
             with patch.dict(os.environ,{'PATH':d+':'+os.environ['PATH']}):
-                self.assertIsNone(host.connect('wifi_a_b_managed_psk','test pass with spaces'))
+                self.assertIsNone(host.connect('wifi_a_b_managed_psk','test páss with spaces'))
 
     def test_connect_returns_before_changing_network_and_never_echoes_password(self):
         control=host.Control()
