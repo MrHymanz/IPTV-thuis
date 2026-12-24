@@ -46,7 +46,11 @@ class NetworkControlTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             executable=Path(d)/'connmanctl'
             executable.write_text('''#!/usr/bin/python3
-import sys
+import sys,os,termios,fcntl,struct
+# A password prompt must be able to access the controlling terminal.
+with open('/dev/tty','rb',buffering=0) as tty:
+ assert os.tcgetpgrp(tty.fileno())==os.getpgrp()
+ assert struct.unpack('HHHH',fcntl.ioctl(tty.fileno(),termios.TIOCGWINSZ,b'\\0'*8))[1]>0
 assert input()=="agent on"
 print("Agent registered",flush=True)
 assert input()=="connect wifi_a_b_managed_psk"

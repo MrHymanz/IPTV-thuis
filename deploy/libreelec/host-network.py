@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Private host socket; passwords go only to ConnMan, never app files/argv/logs."""
 import json
+import fcntl
 import os
 from pathlib import Path
 import pty
@@ -9,6 +10,8 @@ import select
 import socket
 import socketserver
 import subprocess
+import struct
+import sys
 import termios
 import threading
 import time
@@ -58,8 +61,15 @@ def connect(service, password):
     attrs = termios.tcgetattr(slave)
     attrs[3] &= ~termios.ECHO
     termios.tcsetattr(slave, termios.TCSANOW, attrs)
-    process = subprocess.Popen(['connmanctl'], stdin=slave, stdout=slave, stderr=slave, close_fds=True)
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH',24,120,0,0))
+    # ConnMan's readline agent needs a real controlling terminal, including
+    # when launched from the threaded systemd service. Avoid preexec_fn in
+    # that threaded parent; the fresh interpreter attaches its tty then execs.
+    process = subprocess.Popen([sys.executable, __file__, '--connman-agent'],
+        stdin=slave, stdout=slave, stderr=slave, close_fds=True, start_new_session=True,
+        env=dict(os.environ, TERM='dumb'))
     os.close(slave)
+    stage='agent-start'
     try:
         os.write(master, b'agent on\n')
         buffer, started, answered = '', False, False
@@ -67,20 +77,26 @@ def connect(service, password):
         while time.monotonic() < deadline:
             if not select.select([master], [], [], .25)[0]:
                 continue
-            buffer += os.read(master, 4096).decode('utf-8', 'replace')
+            data=os.read(master,4096)
+            if not data:raise OSError(5,'agent closed')
+            buffer += data.decode('utf-8', 'replace')
             buffer = buffer[-12000:]
             if 'Agent registered' in buffer and not started:
-                os.write(master, ('connect '+service+'\n').encode());started=True;buffer=''
+                os.write(master, ('connect '+service+'\n').encode());started=True;stage='verbinden';buffer=''
             clean = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', buffer)
+            if re.search(r'(?:WISPr password|EAP username|Hidden SSID name|WPS PIN).*\?[^\n]*$', clean, re.I):
+                raise ValueError('Dit netwerk vraagt aanvullende aanmelding. Stel dit netwerk via Kodi in.')
             if re.search(r'(?:Passphrase|Password)\?\s*$', clean, re.I) and not answered:
-                os.write(master, (password+'\n').encode());answered=True;buffer=''
+                os.write(master, (password+'\n').encode());answered=True;stage='wachtwoord-verstuurd';buffer=''
             if 'Connected '+service in buffer or 'Already connected' in buffer:
                 return
             if 'Error ' in buffer or 'Failed ' in buffer or 'Retry (yes/no)' in buffer:
                 raise ValueError('Verbinden mislukt. Controleer het wachtwoord en het wifi-bereik.')
         raise ValueError('Verbinden duurde te lang. Controleer het netwerk op de pc.')
-    except OSError:
-        raise ValueError('De wifi-verbinding kon niet worden ingesteld.') from None
+    except OSError as error:
+        # Never include terminal output: it may contain a typed passphrase.
+        print('wifi_agent_closed stage='+stage+' errno='+str(error.errno)+' exit_code='+str(process.poll()),file=sys.stderr,flush=True)
+        raise ValueError('De wifi-agent werd onverwacht gesloten ('+stage+'). Probeer opnieuw.') from None
     finally:
         process.terminate()
         try:process.wait(timeout=2)
@@ -146,6 +162,11 @@ class Handler(socketserver.StreamRequestHandler):
         except Exception as error:
             result={'error':str(error) if isinstance(error,ValueError) else 'Netwerkbeheer is tijdelijk niet beschikbaar.'}
         self.wfile.write(json.dumps(result).encode()+b'\n')
+
+
+if __name__ == '__main__' and sys.argv[1:] == ['--connman-agent']:
+    fcntl.ioctl(0,termios.TIOCSCTTY,0)
+    os.execvp('connmanctl',['connmanctl'])
 
 
 if __name__ == '__main__':
