@@ -33,6 +33,41 @@ class RecordingTests(unittest.TestCase):
         with patch('mijntv.recordings.shutil.which', return_value='/usr/bin/ffmpeg'):
             return self.recorder.schedule(self.channel, start)
 
+    def test_import_local_videos_nested_restart_and_delete(self):
+        root = self.recorder.directory()
+        (root/'Series').mkdir()
+        movie = root/'Mijn_film.MKV'
+        episode = root/'Series'/'Aflevering.mp4'
+        movie.write_bytes(b'video')
+        episode.write_bytes(b'episode')
+        (root/'notes.txt').write_text('not a video')
+        (root/'empty.ts').touch()
+        external = Path(self.directory.name)/'outside.mp4'
+        external.write_bytes(b'private')
+        (root/'linked.mp4').symlink_to(external)
+        (root/'linked-directory').symlink_to(root/'Series', target_is_directory=True)
+        rows = self.recorder.list()
+        self.assertEqual({r['title'] for r in rows}, {'Mijn film', 'Aflevering'})
+        self.assertTrue(all(r['playable'] and r['state']=='completed' for r in rows))
+        self.assertNotIn(str(root), str(rows))
+        fresh = Recordings(self.store)
+        self.addCleanup(fresh.close)
+        self.assertEqual({r['id'] for r in fresh.list()}, {r['id'] for r in rows})
+        imported = next(r for r in rows if r['title']=='Mijn film')
+        self.assertEqual(fresh.playback(imported['id']), movie)
+        fresh.delete(imported['id'])
+        self.assertFalse(movie.exists())
+        fresh.next_file_scan = 0
+        self.assertEqual(len(fresh.list()), 1)
+        self.assertTrue(external.exists())
+
+    def test_scan_does_not_duplicate_native_recordings(self):
+        identifier = self.schedule()
+        with self.store.connect() as db:
+            row = dict(db.execute('SELECT * FROM recordings WHERE id=?', (identifier,)).fetchone())
+        self.recorder.file(row).write_bytes(b'partial recording')
+        self.assertEqual([r['id'] for r in self.recorder.list()], [identifier])
+
     def test_epg_schedule_conflicts_and_restart(self):
         identifier = self.schedule(self.now+100)
         fresh = Recordings(self.store)

@@ -1,5 +1,6 @@
 """Persistent EPG recording scheduler; private input manifests keep credentials out of argv."""
 import os
+import hashlib
 import re
 import unicodedata
 import logging
@@ -20,6 +21,7 @@ from .backup import channel_key
 from .matching import RecordingCatalog
 
 MIN_FREE = 512 * 1024 * 1024
+VIDEO_EXTENSIONS = {'.ts', '.mp4', '.mkv', '.m4v', '.avi', '.mov', '.webm', '.mpeg', '.mpg', '.m2ts', '.mts'}
 END_BUFFER_SECONDS = 5 * 60
 STATES = {'queued': 'Gepland', 'recording': 'Neemt op', 'completed': 'Opgenomen',
           'failed': 'Mislukt', 'cancelled': 'Geannuleerd', 'interrupted': 'Onderbroken'}
@@ -41,6 +43,7 @@ class Recordings:
         self.native_vod = None
         self.manifest = None
         self.stopping = None
+        self.next_file_scan = 0
         if not store.setting('recording_directory'):
             try:
                 self.validate_directory(self.directory(), create=True)
@@ -55,6 +58,43 @@ class Recordings:
                 id TEXT PRIMARY KEY,name TEXT NOT NULL,group_name TEXT NOT NULL,url TEXT NOT NULL,tvg_id TEXT NOT NULL)''')
             db.execute('''CREATE TABLE IF NOT EXISTS recording_parts (
                 id TEXT PRIMARY KEY,parent_id TEXT NOT NULL,part INTEGER NOT NULL,title TEXT NOT NULL)''')
+
+            db.execute("CREATE TABLE IF NOT EXISTS recording_files (id TEXT PRIMARY KEY, filename TEXT NOT NULL)")
+
+    def scan_files(self):
+        """Index local videos without probing media or following directory symlinks."""
+        with self.lock:
+            if time.monotonic() < self.next_file_scan:
+                return
+            self.next_file_scan = time.monotonic() + 30
+            root = self.directory()
+            try:
+                self.validate_directory(root)
+            except (OSError, ValueError):
+                return
+            with self.store.connect() as db:
+                filenames = dict(db.execute('SELECT id, filename FROM recording_files').fetchall())
+                known = {str(self.file(dict(row), filenames)) for row in db.execute('SELECT * FROM recordings')}
+                for directory, folders, files in os.walk(root, followlinks=False):
+                    folders[:] = [f for f in folders if not (Path(directory)/f).is_symlink() and not f.startswith('.')]
+                    for name in files:
+                        path = Path(directory)/name
+                        if name.startswith('.') or path.suffix.lower() not in VIDEO_EXTENSIONS or str(path) in known:
+                            continue
+                        try:
+                            if path.is_symlink() or any(p.is_symlink() for p in path.parents):
+                                continue
+                            stat = path.stat()
+                            if not path.is_file() or not stat.st_size:
+                                continue
+                        except OSError:
+                            continue
+                        identifier = 'local-' + hashlib.sha256(str(path).encode()).hexdigest()[:32]
+                        title = path.stem.replace('_', ' ').strip() or name
+                        db.execute('INSERT OR IGNORE INTO recordings VALUES (?,?,?,?,?,?,?,?,?)',
+                                   (identifier, '', 'Eigen video', title, int(stat.st_mtime), int(stat.st_mtime),
+                                    'completed', str(path.parent), ''))
+                        db.execute('INSERT OR IGNORE INTO recording_files VALUES (?,?)', (identifier, name))
 
     def input_settings(self):
         with self.store.connect() as db:
@@ -380,8 +420,17 @@ class Recordings:
                            (identifier, channel_id, channel['label'], title, start, end, 'queued', str(path), ''))
         return identifier
 
-    @staticmethod
-    def file(row):
+    def file(self, row, filenames=None):
+        if filenames is None:
+            with self.store.connect() as db:
+                imported = db.execute('SELECT filename FROM recording_files WHERE id=?', (row['id'],)).fetchone()
+            name = imported['filename'] if imported else None
+        else:
+            name = filenames.get(row['id'])
+        if name is not None:
+            if Path(name).name != name or name in ('.', '..'):
+                raise ValueError('Ongeldig videobestand.')
+            return Path(row['directory']) / name
         directory = Path(row['directory'])
         legacy = directory / (row['id'] + '.ts')
         if legacy.exists():
@@ -394,6 +443,7 @@ class Recordings:
         return directory / name
 
     def list(self):
+        self.scan_files()
         with self.store.connect() as db:
             rows = [dict(row) for row in db.execute('SELECT * FROM recordings ORDER BY start DESC')]
         for row in rows:
@@ -414,7 +464,7 @@ class Recordings:
             raise ValueError('Opname niet gevonden.')
         self.validate_directory(Path(row['directory']))
         path = self.file(row)
-        if not path.is_file() or path.is_symlink():
+        if not path.is_file() or path.is_symlink() or any(p.is_symlink() for p in path.parents):
             raise ValueError('Opnamebestand niet beschikbaar.')
         return path
 
@@ -443,8 +493,12 @@ class Recordings:
                 if not row or row['state'] in ('queued', 'recording'):
                     raise ValueError('Annuleer of stop de opname voordat je deze verwijdert.')
                 self.validate_directory(Path(row['directory']))
-                self.file(row).unlink(missing_ok=True)
+                path = self.file(row)
+                if any(p.is_symlink() for p in path.parents):
+                    raise ValueError('Opnamemap bevat een symbolische link.')
+                path.unlink(missing_ok=True)
                 db.execute('DELETE FROM recordings WHERE id=?', (identifier,))
+                db.execute('DELETE FROM recording_files WHERE id=?', (identifier,))
                 db.execute('DELETE FROM recording_parts WHERE id=?',(identifier,))
 
     def stop_process(self, state, error=''):

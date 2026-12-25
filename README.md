@@ -65,7 +65,7 @@ Zoek zenders, pas namen aan en sleep favorieten naar de gewenste volgorde.
 
 ### Opnames beheren
 
-Plan via de EPG en beheer bewaarde opnames.
+Plan via de EPG en beheer bewaarde opnames. Eigen videobestanden in de ingestelde opnamemap en submappen verschijnen automatisch bij Opnames (scan bij het openen/verversen, maximaal eenmaal per 30 seconden). Ondersteund worden TS, MP4, MKV, M4V, AVI, MOV, WebM, MPEG/MPG en M2TS/MTS; afspelen hangt ook af van de codecs in het bestand. De titel komt uit de bestandsnaam. Thumbnails en afspelen werken op dezelfde manier als bij gewone opnames. Verwijderen vanuit de app verwijdert ook het eigen videobestand. Verborgen bestanden, lege bestanden en symbolische links worden overgeslagen.
 
 ![Webbeheer voor EPG-planning en opnames](docs/screenshots/beheer-opnames.png)
 
