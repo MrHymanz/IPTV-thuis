@@ -146,6 +146,57 @@ class RecoveryTests(unittest.TestCase):
         self.recover(160)
         self.assertEqual(self.tv.active_source_id,'third')
 
+    def test_provider_dns_skips_all_primary_variants_immediately(self):
+        for reason in ('eof', 'error', 'stalled', 'buffering', 'buffer_budget'):
+            with self.subTest(reason=reason):
+                self.setUp()
+                tv=self.tv;tv.active_source_id='a';tv.tried_sources={'a'}
+                tv.channels=[{'id':'favorite','sources':[{'id':i,'account':'primary'} for i in 'abcde']+
+                             [{'id':'backup:one','account':'backup'}]}]
+                tv.recovery_attempts=[99]
+                with patch('mijntv.tv.provider_dns_failed', return_value=True), patch('mijntv.tv.time.monotonic',return_value=100):
+                    tv.recover_stream(reason)
+                self.assertEqual(tv.active_source_id,'backup:one')
+                tv.start_stream.assert_called_once()
+                self.assertIsNone(tv.recovery_pending)
+
+    def test_provider_dns_waits_for_backup_instead_of_trying_primary(self):
+        tv=self.tv;tv.active_source_id='a'
+        tv.channels=[{'id':'favorite','sources':[{'id':i,'account':'primary'} for i in 'abc']}]
+        with patch('mijntv.tv.provider_dns_failed',return_value=True):
+            tv.recover_stream('eof')
+        tv.start_stream.assert_not_called()
+        tv.player.close.assert_not_called()
+        self.assertIsNotNone(tv.recovery_pending)
+
+    def test_backup_failure_during_provider_dns_outage_stays_on_backup(self):
+        tv=self.tv;tv.active_source_id='backup:a';tv.tried_sources={'backup:a'}
+        tv.channels=[{'id':'favorite','sources':[{'id':'primary','account':'primary'},
+                     {'id':'backup:a','account':'backup'},{'id':'backup:b','account':'backup'}]}]
+        with patch('mijntv.tv.provider_dns_failed',return_value=True):
+            tv.recover_stream('eof')
+        self.assertEqual(tv.active_source_id,'backup:b')
+        tv.start_stream.assert_called_once()
+
+    def test_expired_backup_during_dns_failure_does_not_reopen_primary(self):
+        import json
+        from mijntv.account_health import signature
+        tv=self.tv;tv.active_source_id='primary'
+        tv.channels=[{'id':'favorite','sources':[{'id':'primary','account':'primary'},
+                     {'id':'backup','account':'backup'}]}]
+        account={'signature':signature(tv.store,'backup'),'status':'expired'}
+        tv.store.setting.side_effect=lambda key,*args: json.dumps(account) if key=='account_health:backup' else ''
+        with patch('mijntv.tv.provider_dns_failed',return_value=True):
+            tv.recover_stream('eof')
+        tv.start_stream.assert_not_called()
+
+    def test_provider_dns_does_not_override_spoken_audio_policy(self):
+        tv=self.tv;tv.active_source_id='spoken'
+        tv.channels=[{'id':'favorite','sources':[{'id':'normal','account':'primary'},{'id':'backup','account':'backup'}]}]
+        with patch('mijntv.tv.provider_dns_failed',return_value=True):
+            tv.recover_stream('spoken_subtitles')
+        self.assertEqual(tv.active_source_id,'normal')
+
     def test_five_buffering_primary_sources_escalate_within_one_shared_minute(self):
         from mijntv.buffering import BufferHealth
         from test_buffering import snapshot

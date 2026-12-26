@@ -18,6 +18,7 @@ from .logos import LogoCache
 from .recovery import SourceRecovery, retry_interval, buffered_audio_stall
 from .failback import PrimaryReturn
 from .buffering import BufferHealth
+from .network_evidence import provider_dns_failed
 from .network import local_admin_urls
 from .display import Display
 from .catchup import phase
@@ -1411,7 +1412,12 @@ class TV:
         now=time.monotonic()
         channel=self.channels[self.selected];channel_id=channel.get('id');active_id=getattr(self,'active_source_id',None)
         policy=self.recovery_policy()
-        if (reason=='stalled' and buffered_audio_stall(snapshot,now)
+        sources=channel.get('sources') or [channel]
+        active=next((s for s in sources if s.get('id')==active_id),{})
+        provider_dns_outage = (reason != 'spoken_subtitles'
+                               and provider_dns_failed(getattr(self.store, 'path', None)))
+        dns_failure = provider_dns_outage and active.get('account', 'primary') == 'primary'
+        if (not dns_failure and reason=='stalled' and buffered_audio_stall(snapshot,now)
                 and policy.retry_player(channel_id,active_id,now)):
             # Audio/demuxing still advance and data is buffered: restart the
             # player once before attributing this to the provider/account.
@@ -1433,16 +1439,20 @@ class TV:
             logging.getLogger('mijntv.stream').info('stream_source_cooldown channel_index=%s source_id=%s',self.selected,active_id)
         self.recovery_attempts=[stamp for stamp in self.recovery_attempts if now-stamp<600]
         interval=retry_interval(reason,snapshot)
-        if self.recovery_attempts and now-self.recovery_attempts[-1]<interval:
+        if not dns_failure and self.recovery_attempts and now-self.recovery_attempts[-1]<interval:
             self.defer_recovery(reason,snapshot,self.recovery_attempts[-1]+interval)
             return
         log=logging.getLogger('mijntv.stream')
         self.recovery_pending=None
-        sources=channel.get('sources') or [channel]
-        active=next((s for s in sources if s.get('id')==active_id),{})
         from .account_health import usable
         sources=[s for s in sources if usable(self.store,s.get('account','primary'))]
+        if provider_dns_outage:
+            sources=[s for s in sources if s.get('account', 'primary') == 'backup']
         ready=policy.available(channel_id,sources,now)
+        if provider_dns_outage and not ready:
+            self.defer_recovery(reason,snapshot,policy.next_available(channel_id,sources,now) if sources else now+30)
+            self.show_error('DNS-storing bij de hoofdprovider. Wachten op een beschikbare backupbron…')
+            return
         if sources and not ready:
             self.defer_recovery('source_cooldown',snapshot,policy.next_available(channel_id,sources,now))
             self.show_error('De zenderbronnen krijgen even rust. Verbinding wordt automatisch opnieuw geprobeerd…')
@@ -1457,7 +1467,7 @@ class TV:
         if reason in ('buffering', 'buffer_budget'):
             role = active.get('account', 'primary')
             monitor = getattr(self, 'buffer_health', None)
-            force_backup = reason == 'buffer_budget' or (monitor is not None and monitor.backup_due(now))
+            force_backup = dns_failure or reason == 'buffer_budget' or (monitor is not None and monitor.backup_due(now))
             primary = [s for s in untried if s.get('account', 'primary') == 'primary']
             backups = [s for s in ready if s.get('account', 'primary') == 'backup' and s.get('id') != active_id]
             # Keep one shared minute, including startup of the trial source.
@@ -1472,6 +1482,7 @@ class TV:
         if reason in ('buffering', 'buffer_budget'):
             buffer_rescue = bool(other_account and active.get('account','primary') == 'primary'
                                  and not getattr(monitor, 'backup_attempted', False))
+        buffer_rescue = buffer_rescue or bool(dns_failure and other_account)
         # A fresh second account may rescue an exhausted variant budget, but the
         # global eight-attempt limit still bounds repeated provider failures.
         if (len(self.recovery_attempts)>=8 and not buffer_rescue) or (len(self.recovery_attempts)>=max(3,min(8,len(sources))) and not other_account):
@@ -1482,13 +1493,16 @@ class TV:
         log.info('%s reason=%s channel_index=%s snapshot=%s',
                  'stream_policy_rejected' if reason == 'spoken_subtitles' else 'stream_fault',reason,self.selected,snapshot)
         self.recovery_attempts.append(now)
+        if dns_failure:
+            log.info('stream_provider_dns_failover channel_index=%s recent_window_seconds=90', self.selected)
         if alternative:
             self.active_source_id = alternative['id']
             log.info('%s source_id=%s group=%s',
                      'stream_policy_fallback' if reason == 'spoken_subtitles' else 'stream_fallback',
                      alternative['id'], alternative.get('group_name', ''))
         log.info('stream_reopen attempt=%s', len(self.recovery_attempts))
-        self.show_error('Uitzending onderbroken. Verbinding wordt hersteld…')
+        self.show_error('DNS-storing bij de hoofdprovider. Overschakelen naar backup…' if dns_failure
+                        else 'Uitzending onderbroken. Verbinding wordt hersteld…')
         if self.player:
             if reason in ('buffering','buffer_budget'):
                 # Release the old connection, but keep a responsive renderer.
