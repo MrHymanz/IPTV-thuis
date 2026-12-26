@@ -42,6 +42,7 @@ const receiver = new YouTubeCastReceiver(player, {
 const pairing = receiver.getPairingCodeRequestService();
 pairing.on('response', code => write({event:'pairing',code:String(code)}));
 pairing.on('error', () => write({event:'pairing-error'}));
+receiver.on('terminate', () => {write({event:'error'});process.exit(1);});
 let previous = null;
 let polling = false;
 const input = readline.createInterface({input:process.stdin});
@@ -63,7 +64,7 @@ input.on('close',shutdown);
 process.on('SIGTERM',shutdown);
 process.on('SIGINT',shutdown);
 process.on('uncaughtException',()=>{write({event:'error'});process.exit(1);});
-process.on('unhandledRejection',()=>write({event:'error'}));
+process.on('unhandledRejection',()=>{write({event:'error'});process.exit(1);});
 try {
   await receiver.start();
   write({event:'ready'});

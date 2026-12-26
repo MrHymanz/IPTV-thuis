@@ -1,5 +1,6 @@
 """Optional YouTube DIAL child process. Only validated commands cross into Tk."""
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -43,24 +44,35 @@ class YouTubeReceiver:
         self.closed = False
         self.ready = False
         self.code = None
+        self.enabled = False
+        self.retry_delay = 1
+        self.pair_requested = False
         script = os.environ.get('IPTV_CAST_SCRIPT', '/opt/iptv-cast/receiver.mjs')
         if os.environ.get('IPTV_YOUTUBE_CAST') != '1' or not shutil.which('node') or not Path(script).is_file():
             return
         work = Path(directory) / 'youtube-cast'
         work.mkdir(mode=0o700, exist_ok=True)
+        self.script, self.work, self.enabled = script, work, True
+        self.start()
+        self.root.after(100, self.poll)
+
+    def start(self):
+        if self.closed or not self.enabled:
+            return
+        self.ready, self.code = False, None
         try:
-            self.process = subprocess.Popen(['node', script], cwd=work, stdin=subprocess.PIPE,
+            self.process = subprocess.Popen(['node', self.script], cwd=self.work, stdin=subprocess.PIPE,
                                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                             text=True, bufsize=1)
         except OSError:
+            self.process = None
             self.notify('error', None)
             return
-        threading.Thread(target=self.read, daemon=True).start()
-        self.root.after(100, self.poll)
+        threading.Thread(target=self.read, args=(self.process,), daemon=True).start()
 
-    def read(self):
+    def read(self, process):
         try:
-            for line in self.process.stdout:
+            for line in process.stdout:
                 if len(line) > 16384:
                     continue
                 try:
@@ -92,11 +104,18 @@ class YouTubeReceiver:
                 event = message['event']
                 if event == 'ready':
                     self.ready = True
+                    self.retry_delay = 1
+                    logging.getLogger('mijntv.stream').info('youtube_cast_ready')
+                    if getattr(self, 'pair_requested', False):
+                        self.send({'command': 'pair'})
                 if event == 'pairing':
                     code = message.get('code', '')
                     if not isinstance(code, str) or not re.fullmatch(r'[0-9 -]{6,30}', code):
                         continue
                     self.code = code
+                    self.pair_requested = False
+                if event in ('error', 'pairing-error', 'play-error'):
+                    logging.getLogger('mijntv.stream').info('youtube_cast_error event=%s', event)
                 self.notify(event, self.code)
                 continue
             identifier = message.get('id')
@@ -110,17 +129,37 @@ class YouTubeReceiver:
             except (ValueError, OSError, RuntimeError):
                 self.notify('play-error', None)
             self.send({'id': identifier, 'result': result})
-        if self.process.poll() is not None:
+        if self.process is None or self.process.poll() is not None:
             if self.ready:
                 self.ready = False
                 self.notify('error', None)
+            delay = getattr(self, 'retry_delay', 1)
+            self.retry_delay = min(60, delay*2)
+            logging.getLogger('mijntv.stream').info('youtube_cast_restart delay_seconds=%s', delay)
+            self.root.after(delay*1000, self.restart)
             return
         self.root.after(100, self.poll)
 
+    def restart(self):
+        if self.closed:
+            return
+        if self.process:
+            for pipe in (self.process.stdin, self.process.stdout):
+                if pipe:
+                    try: pipe.close()
+                    except (OSError, ValueError): pass
+        while not self.commands.empty():
+            try: self.commands.get_nowait()
+            except queue.Empty: break
+        self.start()
+        self.root.after(100, self.poll)
+
     def pair(self):
-        if not self.ready:
+        if self.closed or not getattr(self, 'enabled', False):
             return False
-        self.send({'command': 'pair'})
+        self.pair_requested = True
+        if self.ready:
+            self.send({'command': 'pair'})
         return True
 
     def close(self):

@@ -2,6 +2,10 @@ FROM node:22-bookworm-slim AS youtube-receiver
 WORKDIR /opt/iptv-cast
 COPY deploy/libreelec/youtube/package*.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+COPY deploy/libreelec/youtube/patch-lounge.mjs ./
+RUN node patch-lounge.mjs
+COPY deploy/libreelec/youtube/lounge.test.mjs ./
+RUN node --test lounge.test.mjs
 COPY deploy/libreelec/youtube/receiver.mjs ./
 
 FROM brainicism/bgutil-ytdlp-pot-provider:2.0.2 AS youtube-proof
