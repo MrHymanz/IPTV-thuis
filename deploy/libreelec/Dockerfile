@@ -18,7 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends xserver-xorg-in
 COPY deploy/libreelec/99-iptv-remote.conf /usr/share/X11/xorg.conf.d/99-iptv-remote.conf
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 RUN apt-get update && apt-get install -y --no-install-recommends python3-venv && rm -rf /var/lib/apt/lists/*
-RUN python3 -m venv /opt/yt-dlp && /opt/yt-dlp/bin/pip install --no-cache-dir 'yt-dlp[default]==2026.10.21' 'bgutil-ytdlp-pot-provider==2.0.2'
+RUN python3 -m venv /opt/yt-dlp && /opt/yt-dlp/bin/pip install --no-cache-dir 'yt-dlp[default]==2026.12.12' 'bgutil-ytdlp-pot-provider==2.0.2'
 RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/*
 COPY --from=youtube-proof /usr/local/bin/node /usr/local/bin/node
 COPY --from=youtube-proof /app /opt/youtube-proof

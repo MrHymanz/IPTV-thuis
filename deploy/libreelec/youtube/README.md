@@ -2,7 +2,7 @@
 
 `receiver.mjs` koppelt de YouTube-app op iPhone/Android via DIAL en de YouTube Lounge-service aan de native Tk/mpv-app. De Node-ontvanger stuurt uitsluitend gevalideerde opdrachten over stdin/stdout naar Python. De speler blijft eigendom van de tv-app; de Node-ontvanger heeft geen toegang tot IPTV-inloggegevens. Afspelen gebruikt mpv en yt-dlp, maximaal 1080p.
 
-De LibreELEC-Dockerfile installeert dit automatisch. De image bevat daarnaast `bgutil-ytdlp-pot-provider` 2.0.2 voor de door YouTube gevraagde afspeelverificatie. De ontvanger start de bijbehorende lokale dienst op `127.0.0.1:4416` en stopt die bij afsluiten; tokens verschijnen niet in app-logs. yt-dlp gebruikt de `mweb`-client met `--check-formats`, zodat metadata van een onbereikbare mediastream niet als een bruikbare afspeelbron wordt beschouwd.
+De LibreELEC-Dockerfile installeert dit automatisch en gebruikt yt-dlp 2026.12.12 voor het openen van videostreams. Oudere versies kunnen na wijzigingen bij YouTube geen bruikbaar afspeelformaat meer selecteren. De image bevat daarnaast `bgutil-ytdlp-pot-provider` 2.0.2 voor de door YouTube gevraagde afspeelverificatie. De ontvanger start de bijbehorende lokale dienst op `127.0.0.1:4416` en stopt die bij afsluiten; tokens verschijnen niet in app-logs. yt-dlp gebruikt de `mweb`-client met `--check-formats`, zodat metadata van een onbereikbare mediastream niet als een bruikbare afspeelbron wordt beschouwd.
 
 Voor een bestaande Debian/Ubuntu X11-installatie:
 
