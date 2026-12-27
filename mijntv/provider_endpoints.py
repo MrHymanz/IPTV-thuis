@@ -137,21 +137,24 @@ class ProviderEndpoints:
 
     def candidates(self, address, role):
         base,urls,signature=self.config(role)
-        try: matches=origin(address)==base
-        except ValueError: matches=False
-        if not matches or not urls: return [(0,address)],signature
+        try: requested=origin(address)
+        except ValueError: requested=''
+        if requested not in [base]+urls or not urls:return [(0,address)],signature
         p=urlsplit(address)
-        return [(0,address)]+[(i,urlunsplit((urlsplit(server).scheme,urlsplit(server).netloc,p.path,p.query,p.fragment)))
-                             for i,server in enumerate(urls,1)],signature
+        return [(i,address if server==requested else urlunsplit((urlsplit(server).scheme,urlsplit(server).netloc,p.path,p.query,p.fragment)))
+                for i,server in enumerate([base]+urls)],signature
 
     def route(self, address, role):
         """No DNS/network I/O: safe to use when handing an address to mpv."""
         candidates,signature=self.candidates(address,role)
         with self.lock:cached=self.routes.get(role,{})
-        index=cached.get('index',0) if cached.get('signature')==signature and cached.get('until',0)>time.monotonic() else 0
-        if not index and len(candidates)>1:
+        current=next((i for i,url in candidates if url==address),0)
+        valid=cached.get('signature')==signature and cached.get('until',0)>time.monotonic() and not cached.get('exhausted')
+        index=cached.get('index',current) if valid else current
+        if not valid and len(candidates)>1:
             from .network_evidence import provider_dns_route
-            index=provider_dns_route(self.store.path,role)[1]
+            state,alternate=provider_dns_route(self.store.path,role)
+            if state=='alternate':index=alternate
         return next((url for i,url in candidates if i==index),address)
 
     def _remember(self, role, signature, index, exhausted=False):
@@ -186,8 +189,8 @@ class ProviderEndpoints:
     def open(self, request, role='primary', opener=None, **kwargs):
         opener=opener or urlopen
         address=request.full_url if isinstance(request,Request) else request
-        base,_,_=self.config(role)
-        try: matched=origin(address)==base
+        base,aliases,_=self.config(role)
+        try: matched=origin(address) in [base]+aliases
         except ValueError: matched=False
         if not matched:return opener(request,**kwargs)
         candidates,signature=self.candidates(address,role)

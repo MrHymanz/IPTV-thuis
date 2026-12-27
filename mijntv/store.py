@@ -403,7 +403,7 @@ class Store:
         from .xtream import is_xtream_source, live_playlist
         from .provider_endpoints import endpoints, ROLES
         role=next((role for role,key in ROLES.items() if self.setting(key)==source),None)
-        opener=(lambda request,**kwargs:endpoints(self).open(request,role,opener=urlopen,**kwargs)) if role else None
+        opener=(lambda request,**kwargs:endpoints(self).open(request,role,opener=urlopen,**kwargs)) if role and endpoints(self).config(role)[1] else None
         try:
             return fetch_playlist(source, directory=os.path.dirname(self.path), **({'opener':opener} if opener else {}))
         except ValueError:

@@ -69,6 +69,14 @@ class ProviderEndpointTests(unittest.TestCase):
         self.assertTrue(self.manager.exhausted('primary'))
         self.assertNotIn('backup.test',hosts)
 
+    def test_provider_playlists_may_already_contain_an_approved_alternate(self):
+        address=self.address.replace('primary.test','alias1.test')
+        opener=Mock(side_effect=[self.dns(),self.dns(),Mock()])
+        self.manager.open(Request(address),opener=opener)
+        self.assertEqual([urlsplit(c.args[0].full_url).hostname for c in opener.call_args_list],
+                         ['alias1.test','primary.test','alias2.test'])
+        self.assertEqual(self.manager.status()['primary']['active_index'],2)
+
     def test_expired_login_and_non_dns_errors_do_not_try_alternate_origins(self):
         for error in [HTTPError(self.address,403,'denied',{},None),URLError(TimeoutError())]:
             opener=Mock(side_effect=error)
@@ -114,6 +122,19 @@ class ProviderEndpointTests(unittest.TestCase):
         with patch.object(self.store,'connect',side_effect=sqlite3.OperationalError('database is locked')) as connect:
             self.assertEqual(self.manager.config('primary'),before)
         connect.assert_called_once_with(timeout=.1)
+
+    def test_playlist_refresh_routes_requests_but_keeps_favorites_and_source(self):
+        import io
+        playlist='#EXTM3U\n#EXTINF:-1 tvg-id="npo1.nl",NPO 1\n'+self.address+'\n'
+        self.store.import_playlist(playlist,self.primary)
+        identifier=self.store.catalog()['items'][0]['id'];self.store.add_favorite(identifier)
+        changed=playlist.replace('primary.test','alias1.test')
+        response=io.BytesIO(changed.encode());response.headers={};response.geturl=lambda:'https://alias1.test/get.php'
+        with patch('mijntv.store.urlopen',side_effect=[self.dns(),response]) as opener:
+            self.assertEqual(self.store.refresh_source(),1)
+        self.assertIn('alias1.test',opener.call_args.args[0].full_url)
+        self.assertEqual(self.store.favorites()[0]['id'],identifier)
+        self.assertEqual(self.store.setting('source'),self.primary)
 
     def test_backup_api_uses_backup_alternates_and_keeps_login_query(self):
         import io

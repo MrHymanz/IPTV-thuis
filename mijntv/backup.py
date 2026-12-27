@@ -113,7 +113,7 @@ class BackupAccount:
         table = 'backup_import_' + uuid.uuid4().hex
         text = None
         from .provider_endpoints import endpoints
-        opener=(lambda request,**kwargs:endpoints(self.store).open(request,'backup',**kwargs)) if self.store.setting('backup_source')==source else None
+        opener=(lambda request,**kwargs:endpoints(self.store).open(request,'backup',**kwargs)) if self.store.setting('backup_source')==source and endpoints(self.store).config('backup')[1] else None
         if is_xtream_source(source):
             try:
                 # Fetch live TV only; the provider's full playlist may exceed 512 MB.
