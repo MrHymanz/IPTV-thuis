@@ -229,6 +229,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, self.server.recordings.list())
             elif parts.path == '/api/account-quality':
                 self.reply(200,self.server.reliability.status(params.get('days',['14'])[0]))
+            elif parts.path == '/api/provider-endpoints':
+                from .provider_endpoints import endpoints
+                self.reply(200,endpoints(store).status())
             elif parts.path == '/api/backup-account':
                 self.reply(200, BackupAccount(store).status())
             elif parts.path == '/api/recording-input':
@@ -312,7 +315,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get('Content-Length', '0'))
             limit = 256*1024 if path.startswith('/api/mobile-library') or path == '/api/mobile/library/import' else 16384 if path.startswith(('/api/mobile/', '/api/artwork-settings')) else MAX_PLAYLIST if path == '/api/import/file' else MAX_PLAYLIST * 2
-            if path.startswith(('/api/network','/api/vod-sources','/api/series-refresh')):limit=16384
+            if path.startswith(('/api/network','/api/vod-sources','/api/series-refresh','/api/provider-endpoints')):limit=16384
             if not 0 < length <= limit:
                 self.reply(413, {'error': 'Aanvraag te groot.' if path.startswith(('/api/mobile/', '/api/artwork-settings')) else 'Upload te groot (maximaal 512 MB M3U).'}); return
             if path == '/api/import/file':
@@ -371,6 +374,12 @@ class Handler(BaseHTTPRequestHandler):
                     if not isinstance(text, str) or len(text.encode()) > MAX_PLAYLIST:
                         raise ValueError('Ongeldige of te grote M3U.')
                     result['imported'] = store.import_playlist(text)
+            elif path == '/api/provider-endpoints':
+                from .provider_endpoints import endpoints
+                result['endpoints']=endpoints(store).save(data.get('role'),data.get('urls',[]))
+            elif path == '/api/provider-endpoints/test':
+                from .provider_endpoints import endpoints
+                result.update(endpoints(store).test(data.get('role')))
             elif path == '/api/backup-account':
                 source = xtream_playlist_url(data['server'], data['username'], data['password']) if data.get('server') else data.get('url', '')
                 result['backup'] = BackupAccount(store).save(source)

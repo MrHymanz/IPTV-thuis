@@ -178,6 +178,25 @@ class Updater:
                     folder / 'deploy/libreelec/Dockerfile', '-t', image, folder, timeout=3600)
         return folder, image
 
+    def install_network_monitor(self, folder):
+        source=folder/'deploy/libreelec/network-monitor.py'
+        unit_source=folder/'deploy/libreelec/iptv-network-monitor.service'
+        if not source.exists() or not unit_source.exists():return
+        destination=self.base/'network-monitor.py'
+        units=Path('/storage/.config/system.d')
+        unit=units/'iptv-network-monitor.service'
+        if destination.exists() and unit.exists() and destination.read_bytes()==source.read_bytes() and unit.read_bytes()==unit_source.read_bytes():
+            try:
+                if self.run(['systemctl','is-active','iptv-network-monitor.service'])=='active':return
+            except RuntimeError:pass
+        temporary=self.base/'network-monitor.py.new'
+        shutil.copyfile(source,temporary);temporary.chmod(0o700);temporary.replace(destination)
+        units.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(unit_source,unit)
+        self.run(['systemctl','daemon-reload'])
+        self.run(['systemctl','enable','--now','iptv-network-monitor.service'])
+        self.run(['systemctl','restart','iptv-network-monitor.service'])
+
     def install_network_control(self, folder):
         source = folder / 'deploy/libreelec/host-network.py'
         if not source.exists():
@@ -259,6 +278,7 @@ class Updater:
                 temporary.chmod(0o700)
                 temporary.replace(destination)
             self.install_network_control(folder)
+            self.install_network_monitor(folder)
             self.state = {'revision': revision, 'updated_at': int(time.time())}
             write_json(self.state_path, self.state)
             print('Update geïnstalleerd: ' + revision[:12], flush=True)
@@ -312,6 +332,7 @@ class Updater:
             folder = self.base / 'updates' / installed
             if (folder / 'deploy/libreelec/host-network.py').exists():
                 self.install_network_control(folder)
+            self.install_network_monitor(folder)
         revision = self.candidate()
         if not self.idle():
             raise Deferred('Er loopt een opname of er begint er binnen tien minuten een.')

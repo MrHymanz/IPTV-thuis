@@ -35,3 +35,18 @@ class NetworkMonitorTests(unittest.TestCase):
                 db.execute('INSERT INTO settings VALUES (?,?)', ('source','https://example.test:8443/get.php?username=private&password=secret'))
             self.assertEqual(monitor.targets(directory)['source'], ('example.test',8443))
             self.assertNotIn('secret', str(monitor.targets(directory)))
+
+    def test_only_account_bound_safe_alternates_are_monitored(self):
+        import hashlib,json
+        with tempfile.TemporaryDirectory() as temporary:
+            directory=Path(temporary)
+            source='https://primary.test/get.php?username=main&password=private'
+            data={'signature':hashlib.sha256(source.encode()).hexdigest(),'urls':['https://alias.test:8443']}
+            with sqlite3.connect(directory/'mijntv.db') as db:
+                db.execute('CREATE TABLE settings (key TEXT, value TEXT)')
+                db.executemany('INSERT INTO settings VALUES (?,?)',[('source',source),('provider_endpoints:primary',json.dumps(data))])
+            self.assertEqual(monitor.targets(directory)['source_alt_1'],('alias.test',8443))
+            self.assertNotIn('private',str(monitor.targets(directory)))
+            with sqlite3.connect(directory/'mijntv.db') as db:
+                db.execute("UPDATE settings SET value=? WHERE key='source'",(source+'2',))
+            self.assertNotIn('source_alt_1',monitor.targets(directory))

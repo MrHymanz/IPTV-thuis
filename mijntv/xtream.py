@@ -14,7 +14,7 @@ def is_xtream_source(source):
             and p.path.endswith('/get.php') and bool(q.get('username')) and bool(q.get('password')))
 
 
-def live_playlist(source):
+def live_playlist(source, opener=None):
     parsed = urlsplit(source)
     query = parse_qs(parsed.query)
     if (parsed.scheme not in ('http', 'https') or not parsed.netloc
@@ -30,7 +30,7 @@ def live_playlist(source):
             params['action'] = action
         address = urlunsplit((parsed.scheme, parsed.netloc, prefix + '/player_api.php', urlencode(params), ''))
         try:
-            with urlopen(Request(address, headers={'User-Agent': 'IPTV-thuis/0.1',
+            with (opener or urlopen)(Request(address, headers={'User-Agent': 'IPTV-thuis/0.1',
                                                    'Accept-Encoding': 'identity'}), timeout=20) as response:
                 if urlsplit(response.geturl()).scheme not in ('http', 'https'):
                     raise ValueError()

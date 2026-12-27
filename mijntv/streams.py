@@ -25,7 +25,8 @@ class RecordingConflict(ValueError):
 
 
 class Feed:
-    def __init__(self, channel, source):
+    def __init__(self, channel, source, store=None):
+        self.store = store
         self.channel = channel
         self.source = source
         self.token = secrets.token_urlsafe(32)
@@ -132,7 +133,14 @@ class Feed:
             headers.update({k:v for k,v in parse_qsl(raw_headers) if '\r' not in k+v and '\n' not in k+v})
             if urlsplit(address).scheme not in ('http', 'https'):
                 raise ValueError('Gedeelde streams vereisen HTTP of HTTPS.')
-            response = urlopen(Request(address, headers=headers), timeout=20)
+            request=Request(address,headers=headers)
+            if self.store is not None:
+                from .provider_endpoints import endpoints
+                response=endpoints(self.store).open(request,self.source.get('account','primary'),opener=urlopen,timeout=20)
+            else:
+                response=urlopen(request,timeout=20)
+            final_address=response.geturl() if callable(getattr(response,'geturl',None)) else None
+            if isinstance(final_address,str):address=final_address
             with self.lock:
                 if self.closed:
                     response.close()
@@ -350,7 +358,7 @@ class StreamHub:
             if current:
                 current.close()
                 self.feeds.pop(current.token,None)
-            feed = Feed(channel,dict(source, account=account))
+            feed = Feed(channel,dict(source, account=account),self.store)
             feed.account_key = key
             feed.recording = recording
             self.slots[slot] = feed

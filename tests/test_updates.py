@@ -29,6 +29,19 @@ class UpdateTests(unittest.TestCase):
         self.updater = updates.Updater(self.base, run=Mock(return_value=''))
         self.revision = 'a' * 40
 
+    def test_network_monitor_is_installed_once_and_refreshed_when_changed(self):
+        folder=self.base/'release';deploy=folder/'deploy/libreelec';deploy.mkdir(parents=True)
+        (deploy/'network-monitor.py').write_text('# version one')
+        (deploy/'iptv-network-monitor.service').write_text('[Service]')
+        units=self.base/'units';real_path=Path
+        with patch.object(updates,'Path',side_effect=lambda value:units if str(value)=='/storage/.config/system.d' else real_path(value)):
+            self.updater.install_network_monitor(folder)
+            self.assertEqual((self.base/'network-monitor.py').stat().st_mode & 0o777,0o700)
+            self.updater.run.assert_any_call(['systemctl','restart','iptv-network-monitor.service'])
+            self.updater.run.reset_mock();self.updater.run.return_value='active'
+            self.updater.install_network_monitor(folder)
+            self.updater.run.assert_called_once_with(['systemctl','is-active','iptv-network-monitor.service'])
+
     def recording(self, state, start, end):
         with self.store.connect() as db:
             db.execute('INSERT INTO recordings VALUES (?,?,?,?,?,?,?,?,?)',

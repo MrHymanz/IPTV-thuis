@@ -136,13 +136,13 @@ def copy_playlist(source, destination, length=None):
     return total
 
 
-def fetch_playlist(url, directory=None):
+def fetch_playlist(url, directory=None, opener=None):
     parsed = urlsplit(url)
     if parsed.scheme not in ('http', 'https') or not parsed.netloc:
         raise ValueError('Het M3U-adres moet een http- of https-adres zijn.')
     temporary = tempfile.TemporaryFile(mode='w+b', dir=directory)
     try:
-        with urlopen(Request(url, headers={'User-Agent': 'IPTV-thuis/0.1', 'Accept-Encoding': 'identity'}), timeout=90) as response:
+        with (opener or urlopen)(Request(url, headers={'User-Agent': 'IPTV-thuis/0.1', 'Accept-Encoding': 'identity'}), timeout=90) as response:
             if urlsplit(response.geturl()).scheme not in ('http', 'https'):
                 raise ValueError('Ongeldige omleiding.')
             size = response.headers.get('Content-Length')
@@ -401,13 +401,16 @@ class Store:
 
     def provider_playlist(self, source):
         from .xtream import is_xtream_source, live_playlist
+        from .provider_endpoints import endpoints, ROLES
+        role=next((role for role,key in ROLES.items() if self.setting(key)==source),None)
+        opener=(lambda request,**kwargs:endpoints(self).open(request,role,opener=urlopen,**kwargs)) if role else None
         try:
-            return fetch_playlist(source, directory=os.path.dirname(self.path))
+            return fetch_playlist(source, directory=os.path.dirname(self.path), **({'opener':opener} if opener else {}))
         except ValueError:
             if not is_xtream_source(source):
                 raise
             # Also handles oversized or disabled M3U downloads for the main account.
-            return live_playlist(source)
+            return live_playlist(source, **({'opener':opener} if opener else {}))
 
     def import_url(self, source):
         with self.provider_playlist(source) as text:

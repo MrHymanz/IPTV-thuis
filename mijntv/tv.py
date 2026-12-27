@@ -1473,8 +1473,22 @@ class TV:
         policy=self.recovery_policy()
         sources=channel.get('sources') or [channel]
         active=next((s for s in sources if s.get('id')==active_id),{})
+        from .provider_endpoints import endpoints
+        endpoint_manager=endpoints(self.store)
+        role=active.get('account','primary')
+        from .account_health import usable
+        if reason != 'spoken_subtitles' and usable(self.store,role) and endpoint_manager.retry_source(role,channel_id,active_id):
+            self.loading=False
+            self.recovery_pending=None
+            if self.player:self.player.stop_and_wait()
+            if self.recordings:self.recordings.stop_view()
+            logging.getLogger('mijntv.stream').info('stream_fault reason=provider_dns_origin account=%s channel_id=%s snapshot=%s',role,channel_id,snapshot)
+            logging.getLogger('mijntv.stream').info('stream_dns_origin_retry account=%s channel_id=%s',role,channel_id)
+            self.show_error('DNS-storing. Alternatief serveradres voor hetzelfde account wordt gebruikt…')
+            self.start_stream(channel)
+            return
         provider_dns_outage = (reason != 'spoken_subtitles'
-                               and provider_dns_failed(getattr(self.store, 'path', None)))
+                               and (provider_dns_failed(getattr(self.store, 'path', None)) or endpoint_manager.exhausted('primary')))
         dns_failure = provider_dns_outage and active.get('account', 'primary') == 'primary'
         if (not dns_failure and reason=='stalled' and buffered_audio_stall(snapshot,now)
                 and policy.retry_player(channel_id,active_id,now)):

@@ -25,6 +25,19 @@ class ServerTests(unittest.TestCase):
         self.port = self.server.server_address[1]
         self.addCleanup(self.cleanup)
 
+    def test_alternate_endpoints_api_requires_admin_and_does_not_change_accounts(self):
+        self.store.set_setting('source','https://primary.test/get.php?username=main&password=private')
+        status,_=self.request('GET','/api/provider-endpoints',auth=False)
+        self.assertEqual(status,401)
+        status,data=self.request('POST','/api/provider-endpoints',{'role':'primary','urls':'https://alias.test'})
+        self.assertEqual(status,200)
+        data=json.loads(data)
+        self.assertEqual(data['endpoints']['primary']['urls'],['https://alias.test'])
+        self.assertNotIn('private',str(data))
+        self.assertIn('primary.test',self.store.setting('source'))
+        status,_=self.request('POST','/api/provider-endpoints',{'role':'primary','urls':['http://alias.test']})
+        self.assertEqual(status,400)
+
     def cleanup(self):
         self.server.shutdown()
         self.server.server_close()
@@ -50,9 +63,9 @@ class ServerTests(unittest.TestCase):
         return status, result
 
     def test_management_routes_require_admin_and_csrf(self):
-        for path in ('/api/network','/api/search?q=test','/api/vod-sources?kind=movie&id=7','/api/series-status?id=7'):
+        for path in ('/api/network','/api/search?q=test','/api/vod-sources?kind=movie&id=7','/api/series-status?id=7','/api/provider-endpoints'):
             self.assertEqual(self.request('GET',path,auth=False)[0],401)
-        for path in ('/api/network','/api/vod-sources/block','/api/vod-sources/probe','/api/series-refresh'):
+        for path in ('/api/network','/api/vod-sources/block','/api/vod-sources/probe','/api/series-refresh','/api/provider-endpoints','/api/provider-endpoints/test'):
             self.assertEqual(self.request('POST',path,{},auth=False)[0],401)
             self.assertEqual(self.request('POST',path,{},custom=False)[0],403)
             self.assertEqual(self.request('POST',path,{},origin='https://other.invalid')[0],403)

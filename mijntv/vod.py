@@ -754,5 +754,7 @@ class VOD:
         parsed, auth, _ = configuration
         path = parsed.path.rsplit('/', 1)[0] + ('/movie/' if kind == 'movie' else '/series/')
         path += quote(auth['username'], safe='')+'/'+quote(auth['password'], safe='')+'/'+row['id']+'.'+row['extension']
-        return {'url': urlunsplit((parsed.scheme, parsed.netloc, path, '', '')), 'duration': data.get('duration', 0),
+        from .provider_endpoints import endpoints, role_for
+        address=endpoints(self.provider.store).resolve(urlunsplit((parsed.scheme,parsed.netloc,path,'','')),role_for(self.provider.store))
+        return {'url': address, 'duration': data.get('duration', 0),
                 'title': data['title'], 'label': data.get('series_title') or 'Film', 'configuration': configuration}

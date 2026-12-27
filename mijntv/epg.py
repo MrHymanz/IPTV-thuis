@@ -126,7 +126,9 @@ class EPG:
             else:
                 if not url:
                     raise ValueError('Deze playlist heeft geen automatische Xtream-EPG.')
-                with urlopen(Request(url, headers={'User-Agent': 'Mozilla/5.0 (IPTV-thuis)',
+                from .provider_endpoints import endpoints
+                opener=lambda request,**kwargs:endpoints(self.store).open(request,'primary',opener=urlopen,**kwargs)
+                with opener(Request(url, headers={'User-Agent': 'Mozilla/5.0 (IPTV-thuis)',
                                                    'Accept-Encoding': 'identity'}), timeout=90) as response:
                     if urlsplit(response.geturl()).scheme not in ('http', 'https'):
                         raise ValueError('Ongeldige EPG-omleiding.')

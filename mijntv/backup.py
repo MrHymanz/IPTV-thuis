@@ -112,14 +112,16 @@ class BackupAccount:
     def _import(self, source, expected=None):
         table = 'backup_import_' + uuid.uuid4().hex
         text = None
+        from .provider_endpoints import endpoints
+        opener=(lambda request,**kwargs:endpoints(self.store).open(request,'backup',**kwargs)) if self.store.setting('backup_source')==source else None
         if is_xtream_source(source):
             try:
                 # Fetch live TV only; the provider's full playlist may exceed 512 MB.
-                text = live_playlist(source)
+                text = live_playlist(source, **({'opener':opener} if opener else {}))
             except ValueError:
                 pass
         if text is None:
-            text = fetch_playlist(source, directory=str(Path(self.store.path).parent))
+            text = fetch_playlist(source, directory=str(Path(self.store.path).parent), **({'opener':opener} if opener else {}))
         with text:
             try:
                 with self.store.connect() as db:

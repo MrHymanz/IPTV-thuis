@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Independent host network diagnostics; never emit addresses or credentials."""
 import argparse
+import hashlib
 import concurrent.futures
 import json
 import logging
@@ -45,17 +46,34 @@ def vpn_state():
 def targets(directory):
     # Read only three settings, never scan the large channel catalog.
     with sqlite3.connect((directory/'mijntv.db').as_uri()+'?mode=ro', uri=True, timeout=1) as db:
-        rows = db.execute("SELECT key,value FROM settings WHERE key IN ('source','backup_source','recording_source')").fetchall()
+        rows = db.execute("SELECT key,value FROM settings WHERE key IN ('source','backup_source','recording_source','provider_endpoints:primary','provider_endpoints:backup')").fetchall()
     result = {'internet_ip_1': ('1.1.1.1', 443),
               'internet_ip_2': ('8.8.8.8', 443),
               'internet_dns': ('example.com', 443)}
+    settings=dict(rows)
     for key, value in rows:
+        if key.startswith('provider_endpoints:'):continue
         try:
             url = urlsplit(value.split('|', 1)[0])
             if url.scheme in ('http', 'https') and url.hostname:
                 result[key] = (url.hostname, url.port or (443 if url.scheme == 'https' else 80))
         except ValueError:
             pass
+    for role,key in [('primary','source'),('backup','backup_source')]:
+        try:
+            source=settings.get(key,'')
+            data=json.loads(settings.get('provider_endpoints:'+role,'{}'))
+            if data.get('signature')!=hashlib.sha256(source.encode()).hexdigest():continue
+            original=urlsplit(source)
+            urls=data.get('urls')
+            if not isinstance(urls,list) or len(urls)>3:continue
+            for index,value in enumerate(urls,1):
+                url=urlsplit(value)
+                if (url.scheme not in ('http','https') or not url.hostname or url.username or url.password
+                        or url.path not in ('','/') or url.query or url.fragment
+                        or (original.scheme=='https' and url.scheme!='https')):continue
+                result[key+'_alt_'+str(index)]=(url.hostname,url.port or (443 if url.scheme=='https' else 80))
+        except (ValueError,TypeError,AttributeError):continue
     return result
 
 
@@ -86,14 +104,14 @@ def main():
     logger = logging.getLogger('network-monitor')
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
         while True:
             started = time.monotonic()
             try:
                 pending = {key: pool.submit(probe, *value) for key,value in targets(directory).items()}
                 checks = {key: future.result() for key,future in pending.items()}
                 vpn = vpn_state()
-                logger.info('network_sample %s', json.dumps({'assessment': classify(checks,vpn), 'checks': checks, 'vpn': vpn}, sort_keys=True))
+                logger.info('network_sample %s', json.dumps({'sampled_at':time.time(),'assessment': classify(checks,vpn), 'checks': checks, 'vpn': vpn}, sort_keys=True))
             except Exception:
                 # Exception messages can contain provider URLs or database paths.
                 logger.warning('network_sample_unavailable')

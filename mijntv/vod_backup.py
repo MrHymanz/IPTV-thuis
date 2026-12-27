@@ -13,6 +13,7 @@ from .vod import VOD, REFRESH_SECONDS, identifier
 
 
 class BackupStore:
+    role = 'backup'
     def __init__(self, store):self.store=store
     def setting(self, key, *args):return self.store.setting('backup_source' if key=='source' else key,*args)
     def __getattr__(self, key):return getattr(self.store,key)

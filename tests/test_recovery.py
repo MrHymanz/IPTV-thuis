@@ -146,6 +146,25 @@ class RecoveryTests(unittest.TestCase):
         self.recover(160)
         self.assertEqual(self.tv.active_source_id,'third')
 
+    def test_dns_tries_same_source_via_alternate_once_then_switches_account(self):
+        import hashlib,json
+        tv=self.tv;tv.active_source_id='a';tv.tried_sources={'a'}
+        tv.channels=[{'id':'favorite','sources':[{'id':'a','account':'primary'},{'id':'b','account':'primary'},
+                     {'id':'backup:one','account':'backup'}]}]
+        source='https://primary.test/get.php?username=main&password=private'
+        values={'source':source,'backup_source':'http://backup.test/get.php?username=other&password=private',
+                'provider_endpoints:primary':json.dumps({'signature':hashlib.sha256(source.encode()).hexdigest(),'urls':['https://alias.test']})}
+        tv.store.setting.side_effect=lambda key,*args:values.get(key,'')
+        with patch('mijntv.network_evidence.provider_dns_route',return_value=('alternate',1)),patch('mijntv.tv.time.monotonic',return_value=100):
+            tv.recover_stream('eof')
+        self.assertEqual(tv.active_source_id,'a')
+        tv.player.stop_and_wait.assert_called_once()
+        tv.store.forget_source.assert_not_called()
+        with patch('mijntv.network_evidence.provider_dns_route',return_value=('alternate',1)),patch('mijntv.tv.time.monotonic',return_value=110):
+            tv.recover_stream('eof')
+        self.assertEqual(tv.active_source_id,'backup:one')
+        self.assertEqual(tv.start_stream.call_count,2)
+
     def test_provider_dns_skips_all_primary_variants_immediately(self):
         for reason in ('eof', 'error', 'stalled', 'buffering', 'buffer_budget'):
             with self.subTest(reason=reason):

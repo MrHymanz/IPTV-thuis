@@ -4,15 +4,14 @@ from pathlib import Path
 import time
 
 
-def provider_dns_failed(database, now=None):
-    """Keep a provider DNS failure for 90s, provided the monitor is still fresh.
+def provider_dns_route(database, role='primary', now=None):
+    """Return (unknown/exhausted/alternate, index) for a recent DNS incident.
 
-    A successful subsequent DNS probe must not erase the incident before a
-    buffered stream runs out. General DNS/internet failures are not evidence
-    that switching accounts will help.
+    Keep the incident for 90s so buffered playback can consume its remaining
+    data. Fresh general internet/DNS evidence is required before switching.
     """
-    if not isinstance(database, (str, Path)):
-        return False
+    if not isinstance(database, (str, Path)) or role not in ('primary','backup'):
+        return 'unknown',0
     now = time.time() if now is None else now
     try:
         with (Path(database).parent/'network-diagnostics.log').open('rb') as source:
@@ -20,18 +19,21 @@ def provider_dns_failed(database, now=None):
             source.seek(max(0, source.tell()-65536))
             lines = source.read(65536).decode('utf-8', errors='replace').splitlines()
     except OSError:
-        return False
+        return 'unknown',0
     latest = None
     failed = False
+    last_checks = {}
+    key='source' if role=='primary' else 'backup_source'
     for line in reversed(lines):
         if ' network_sample ' not in line:
             continue
         try:
-            stamp = time.mktime(time.strptime(line[:19], '%Y-%m-%d %H:%M:%S'))
-            age = now-stamp
-            if not 0 <= age <= 90:
-                continue
             sample = json.loads(line.split(' network_sample ', 1)[1])
+            stamp=sample.get('sampled_at')
+            if not isinstance(stamp,(int,float)) or isinstance(stamp,bool):
+                stamp=time.mktime(time.strptime(line[:19], '%Y-%m-%d %H:%M:%S'))
+            age=now-stamp
+            if not 0 <= age <= 90:continue
             checks = sample['checks']
             if not isinstance(checks, dict) or not all(isinstance(v, dict) for v in checks.values()):
                 continue
@@ -39,8 +41,17 @@ def provider_dns_failed(database, now=None):
                            any(checks.get(k, {}).get('state') == 'ok' for k in ('internet_ip_1', 'internet_ip_2')))
             if latest is None:
                 latest = age <= 30 and internet_ok
-            if internet_ok and checks.get('source', {}).get('state') == 'dns_failed':
+                last_checks=checks
+            if internet_ok and checks.get(key, {}).get('state') == 'dns_failed':
                 failed = True
         except (ValueError, KeyError, TypeError, OverflowError):
             continue
-    return bool(latest and failed)
+    if not latest or not failed:return 'unknown',0
+    for index in range(1,4):
+        if last_checks.get(key+'_alt_'+str(index),{}).get('state')=='ok':
+            return 'alternate',index
+    return 'exhausted',0
+
+
+def provider_dns_failed(database, now=None):
+    return provider_dns_route(database,now=now)[0]=='exhausted'

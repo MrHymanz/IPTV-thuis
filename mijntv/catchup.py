@@ -98,7 +98,9 @@ class Catchup:
         address = urlunsplit((parsed.scheme, parsed.netloc,
                               parsed.path.rsplit('/', 1)[0]+'/player_api.php', urlencode(query), ''))
         try:
-            with urlopen(Request(address, headers={'User-Agent': 'Mozilla/5.0', 'Accept-Encoding': 'identity'}), timeout=20) as response:
+            from .provider_endpoints import endpoints, role_for
+            with endpoints(self.store).open(Request(address, headers={'User-Agent': 'Mozilla/5.0', 'Accept-Encoding': 'identity'}),
+                                            role_for(self.store),opener=urlopen,timeout=20) as response:
                 data = response.read(MAX_RESPONSE+1)
             if len(data) > MAX_RESPONSE:
                 raise ProviderRequestError('too_large', 'De providerlijst is te groot om in één keer op te halen.')
@@ -283,4 +285,5 @@ class Catchup:
         parsed, auth, _ = configuration
         path = parsed.path.rsplit('/', 1)[0]+'/timeshift/'+quote(auth['username'], safe='')+'/'+quote(auth['password'], safe='')
         path += '/'+str(math.ceil((row['end']-row['start'])/60))+'/'+stamp+'/'+row['stream_id']+'.ts'
-        return urlunsplit((parsed.scheme, parsed.netloc, path, '', ''))
+        from .provider_endpoints import endpoints, role_for
+        return endpoints(self.store).route(urlunsplit((parsed.scheme,parsed.netloc,path,'','')),role_for(self.store))

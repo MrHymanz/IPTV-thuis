@@ -115,6 +115,7 @@ async function load() {
   await loadDisplay();
   await loadKodi();
   await loadBackup();
+  await loadEndpoints();
   await loadRecordings();
   const [status, list, groups] = await Promise.all([api('/api/status'), api('/api/favorites'), api('/api/groups')]);
   favorites = list; $('stats').textContent = `${status.channels.toLocaleString('nl-NL')} zenders · ${status.favorites} favorieten · versie ${(status.revision || 'local').slice(0, 8)}`; $('refresh').disabled = !status.has_source;
@@ -442,3 +443,32 @@ $('network-connect').onsubmit=event=>{
   const password=$('network-password').value;$('network-password').value='';
   networkAction({action:'connect',service,password});
 };
+
+
+async function loadEndpoints() {
+  const data=await api('/api/provider-endpoints');
+  for(const role of ['primary','backup']) {
+    const item=data[role],field=$('endpoints-'+role);
+    if(document.activeElement!==field)field.value=item.urls.join('\n');
+    $('endpoints-'+role+'-status').textContent=item.configured
+      ? 'Standaardadres: '+item.server+' · '+item.urls.length+' alternatieve adressen opgeslagen.'+(item.active_index?' Recent gekozen: alternatief '+item.active_index+'.':'')
+      : 'Stel eerst dit account in.';
+    $('endpoints-'+role+'-test').disabled=!item.configured;
+  }
+}
+for(const role of ['primary','backup']) {
+  $('endpoints-'+role+'-form').onsubmit=event=>{
+    event.preventDefault();
+    mutate('/api/provider-endpoints',{role,urls:$('endpoints-'+role).value},'Alternatieve serveradressen opgeslagen.');
+  };
+  $('endpoints-'+role+'-test').onclick=async()=>{
+    if(busy)return;
+    const button=$('endpoints-'+role+'-test'),status=$('endpoints-'+role+'-status');
+    button.disabled=true;busy=true;status.textContent='DNS, verbinding en HTTPS-certificaat controleren…';
+    try {
+      const data=await api('/api/provider-endpoints/test',{role});
+      const labels={ok:'bereikbaar',dns_failed:'DNS niet bereikbaar',tls_failed:'HTTPS-certificaat niet geldig',connection_failed:'verbinding mislukt',timeout:'geen antwoord binnen de testtijd'};
+      status.textContent=data.results.map(r=>(r.index?'Alternatief '+r.index:'Standaardadres')+': '+(labels[r.state]||'onbekend')).join(' · ');
+    } catch(error) {status.textContent=error.message;} finally {button.disabled=false;busy=false;}
+  };
+}

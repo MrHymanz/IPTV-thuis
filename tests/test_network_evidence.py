@@ -53,3 +53,18 @@ class NetworkEvidenceTests(unittest.TestCase):
         with self.log.open('a') as out:
             out.write(stamp+',000 network_sample {"checks": null}\n')
         self.assertFalse(provider_dns_failed(self.database, self.now))
+
+    def test_reachable_alias_prevents_account_failover_and_tracks_backup_separately(self):
+        from mijntv.network_evidence import provider_dns_route
+        data={'sampled_at':self.now-5,'checks':{'source':{'state':'dns_failed'},
+              'source_alt_1':{'state':'dns_failed'},'source_alt_2':{'state':'ok'},
+              'backup_source':{'state':'dns_failed'},'backup_source_alt_1':{'state':'ok'},
+              'internet_dns':{'state':'ok'},'internet_ip_1':{'state':'ok'}}}
+        # Epoch time also works if host/container local time zones differ.
+        self.log.write_text('2000-01-01 00:00:00,000 network_sample '+json.dumps(data)+'\n')
+        self.assertEqual(provider_dns_route(self.database,now=self.now),('alternate',2))
+        self.assertEqual(provider_dns_route(self.database,'backup',self.now),('alternate',1))
+        self.assertFalse(provider_dns_failed(self.database,self.now))
+        data['checks']['source_alt_2']['state']='connection_failed'
+        self.log.write_text('2000-01-01 00:00:00,000 network_sample '+json.dumps(data)+'\n')
+        self.assertTrue(provider_dns_failed(self.database,self.now))
