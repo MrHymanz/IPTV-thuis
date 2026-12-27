@@ -10,6 +10,7 @@ import threading
 import time
 import uuid
 
+from .youtube_quality import format_selector
 from .video_health import black_frame
 from .audio import audio_device
 from .spoken import safe_audio, spoken_audio
@@ -49,7 +50,7 @@ class Player:
             '--wid=' + str(window_id), '--input-ipc-server=' + self.socket_path,
             '--input-default-bindings=no', '--input-vo-keyboard=no', '--input-terminal=no',
             '--aid=no', '--osc=no', '--osd-level=0', '--cursor-autohide=always', '--terminal=no',
-            '--ytdl-format=bestvideo[vcodec^=avc1][height<=1080]+bestaudio/best[height<=1080]/bestvideo[height<=1080]+bestaudio/best',
+            '--ytdl-format=' + format_selector('auto'),
             '--cache=yes', '--demuxer-max-bytes=64MiB', '--vo=gpu,x11', '--hwdec=' + hwdec,
         ] + audio, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.connection = None
@@ -75,7 +76,7 @@ class Player:
         self.reader.start()
         try:
             self.command('request_log_messages', 'warn')
-            for index, name in enumerate(('time-pos', 'duration', 'pause', 'track-list')):
+            for index, name in enumerate(('time-pos', 'duration', 'pause', 'track-list', 'video-params')):
                 self.command('observe_property', index, name)
         except (RuntimeError, OSError):
             logging.getLogger('mijntv.stream').info('player_initialization_failed reason=ipc_setup')
@@ -103,7 +104,7 @@ class Player:
                                 with self.status_lock:
                                     self.status[key] = message.get('data')
                                     self.status['_received'] = time.monotonic()
-                        if message.get('event') == 'property-change' and message.get('name') in ('time-pos', 'duration', 'pause', 'track-list'):
+                        if message.get('event') == 'property-change' and message.get('name') in ('time-pos', 'duration', 'pause', 'track-list', 'video-params'):
                             with self.status_lock:
                                 self.status[message['name']] = message.get('data')
                         if message.get('event') == 'start-file':

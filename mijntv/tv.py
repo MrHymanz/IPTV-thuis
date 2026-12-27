@@ -23,6 +23,7 @@ from .network import local_admin_urls
 from .display import Display
 from .catchup import phase
 from .casting import YouTubeReceiver, number
+from .youtube_quality import QUALITIES, quality, format_selector
 
 BG, TILE, WHITE, MUTED, AMBER = '#0c1722', '#1c2c3a', '#f5f7fa', '#b6c7d4', '#ffda83'
 
@@ -47,6 +48,9 @@ class TV:
         self.playing_recording = None
         self.playing_catchup = None
         self.playing_cast = False
+        self.cast_quality = quality(store.setting('youtube_quality', 'auto'))
+        self.cast_url = None
+        self.cast_restore_pause = None
         self.guide_generation = 0
         self.guide_return = None
         self.recording_filter = 'saved'
@@ -418,9 +422,11 @@ class TV:
             self.video.place(relx=0, rely=0, relwidth=1, relheight=1)
             self.video.lower()
             self.banner_label.configure(text='YouTube cast · IPTV thuis')
-            self.banner_programme.configure(text='OK: pauze · Links/rechts: spoelen · Terug: cast stoppen')
+            self.banner_programme.configure(text='OK: pauze · Links/rechts: spoelen · ↓: videokwaliteit · Terug: cast stoppen')
             self.show_banner(10)
-            self.start_stream({'url': 'https://www.youtube.com/watch?v='+message['video']})
+            self.cast_url = 'https://www.youtube.com/watch?v='+message['video']
+            self.cast_restore_pause = None
+            self.start_stream({'url': self.cast_url})
             return self.watching and self.playing_cast
         if not self.playing_cast:
             return command == 'stop'
@@ -439,6 +445,55 @@ class TV:
             self.player.command('set_property', 'volume', self.volume)
             self.player.command('set_property', 'mute', self.muted)
         return True
+
+    def restore_cast_playback(self):
+        if self.cast_position:
+            self.player.command('seek', self.cast_position, 'absolute')
+            self.cast_position = 0
+        if getattr(self, 'cast_restore_pause', None) is not None:
+            self.player.command('set_property', 'pause', self.cast_restore_pause)
+            self.cast_restore_pause = None
+
+    def cast_playback_menu(self):
+        if not self.playing_cast:
+            return
+        label = dict(QUALITIES)[quality(getattr(self, 'cast_quality', 'auto'))]
+        self.show_programme_actions('YouTube · Tijdens het kijken', [
+            ('Videokwaliteit · '+label, self.cast_quality_menu),
+            ('Cast stoppen', self.go_home)])
+
+    def cast_quality_menu(self):
+        if not self.playing_cast:
+            return
+        selected = quality(getattr(self, 'cast_quality', 'auto'))
+        options = [(label+(' ✓' if value == selected else ''),
+                    lambda value=value: self.choose_cast_quality(value)) for value, label in QUALITIES]
+        options.append(('Terug', self.cast_playback_menu))
+        params = self.player.snapshot().get('video-params') if self.player else None
+        title = 'YouTube · Videokwaliteit'
+        if isinstance(params, dict) and all(isinstance(params.get(k), int) and params[k]>0 for k in ('w','h')):
+            title += ' · nu '+str(params['w'])+'×'+str(params['h'])
+        self.show_programme_actions(title, options)
+
+    def choose_cast_quality(self, selected):
+        if (selected not in dict(QUALITIES) or not self.playing_cast or not self.player
+                or not getattr(self, 'cast_url', None)):
+            return
+        if self.loading:
+            self.show_error('Wacht tot de video geladen is voordat je de kwaliteit wijzigt.')
+            return
+        if selected == getattr(self, 'cast_quality', 'auto'):
+            return
+        snapshot = self.player.snapshot()
+        self.cast_position = number(snapshot.get('time-pos') or 0)
+        self.cast_restore_pause = snapshot.get('pause') is True
+        self.cast_quality = selected
+        try:
+            self.store.set_setting('youtube_quality', selected)
+        except sqlite3.Error:
+            logging.getLogger('mijntv.stream').info('youtube_quality_preference_deferred')
+        logging.getLogger('mijntv.stream').info('youtube_quality_changed quality=%s', selected)
+        self.start_stream({'url': self.cast_url})
 
     @staticmethod
     def load_logos(requests, results, cache, scale, stop):
@@ -1102,6 +1157,8 @@ class TV:
                     self.tried_sources.add(source_id)
                 self.playing_stream_token=self.recordings.viewing_token()
             stage = 'player_load'
+            if getattr(self, 'playing_cast', False):
+                self.player.command('set_property', 'ytdl-format', format_selector(getattr(self, 'cast_quality', 'auto')))
             if getattr(self, 'playing_catchup', None):
                 with self.recordings.lock:
                     self.recordings.reserve_archive(self.player.stop_and_wait)
@@ -1190,6 +1247,8 @@ class TV:
         if getattr(self, 'primary_return', None): self.primary_return.cancel()
         self.close_programme_actions()
         self.playing_cast = False
+        self.cast_url = None
+        self.cast_restore_pause = None
         self.cast_ended = False
         self.cast_pairing_visible = False
         if getattr(self, 'playing_catchup', None) and self.player:
@@ -1667,9 +1726,7 @@ class TV:
                     self.root.focus_force()
                     self.error.place_forget()
                     if self.playing_cast:
-                        if self.cast_position:
-                            self.player.command('seek', self.cast_position, 'absolute')
-                            self.cast_position = 0
+                        self.restore_cast_playback()
                         self.banner_label.configure(text='YouTube cast · IPTV thuis')
                     elif getattr(self, 'playing_catchup', None):
                         self.banner_label.configure(text='Terugkijken · '+self.playing_catchup['title'])
@@ -1885,7 +1942,7 @@ class TV:
             self.close_cast_pairing()
             return 'break'
         discover = getattr(self, 'discover', None)
-        if discover and not self.menu_open and (discover.visible or discover.playing):
+        if discover and not self.menu_open and not getattr(self, 'playing_cast', False) and (discover.visible or discover.playing):
             if key in ('XF86AudioRaiseVolume', 'XF86AudioLowerVolume', 'XF86AudioMute'):
                 self.change_volume({'XF86AudioRaiseVolume':5, 'XF86AudioLowerVolume':-5}.get(key))
                 return 'break'
@@ -1941,6 +1998,9 @@ class TV:
                 self.render_menu()
             elif key in ('Return', 'KP_Enter', 'space'):
                 self.menu_choose()
+            return 'break'
+        if key == 'Down' and getattr(self, 'playing_cast', False):
+            self.cast_playback_menu()
             return 'break'
         if key in ('Escape','BackSpace','XF86Back','XF86Stop') and getattr(self, 'playing_cast', False):
             self.go_home()
