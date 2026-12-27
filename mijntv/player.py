@@ -161,7 +161,12 @@ class Player:
 
     def snapshot(self):
         with self.status_lock:
-            return safe_snapshot(self.status)
+            result=safe_snapshot(self.status)
+            params=self.status.get('video-params')
+            if isinstance(params,dict):
+                result['video-params']={key:params[key] for key in ('w','h')
+                                       if isinstance(params.get(key),int) and not isinstance(params[key],bool) and params[key]>0}
+            return result
 
     def _monitor(self):
         while not self.monitor_stop.wait(2):

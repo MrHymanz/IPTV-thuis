@@ -53,6 +53,14 @@ class CastQualityMenuTests(unittest.TestCase):
         tv.show_programme_actions=Mock();tv.go_home=Mock()
         tv.player.snapshot.return_value={'time-pos':123.5,'pause':True,'video-params':{'w':1920,'h':1080}}
 
+    def test_player_snapshot_keeps_only_safe_dimensions_for_the_quality_menu(self):
+        import threading
+        from mijntv.player import Player
+        player=Player.__new__(Player);player.status_lock=threading.Lock()
+        player.status={'video-params':{'w':1920,'h':1080,'metadata':'private'}}
+        self.assertEqual(player.snapshot()['video-params'],{'w':1920,'h':1080})
+        self.assertNotIn('private',str(player.snapshot()))
+
     def test_change_keeps_position_pause_and_preference_for_next_video(self):
         tv=self.tv
         tv.choose_cast_quality('720')
