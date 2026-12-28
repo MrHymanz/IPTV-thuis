@@ -84,8 +84,9 @@ class BackupAccount:
             count = db.execute('SELECT count(*) FROM backup_channels').fetchone()[0]
             settings = dict(db.execute("SELECT key,value FROM settings WHERE key LIKE 'backup_%' OR key='preferred_account'"))
         from .account_health import health
+        from .live_accounts import preferred
         return {'health':health(self.store,'backup'),'configured': bool(settings.get('backup_source')), 'channels': count,
-                'preferred': 'primary',
+                'preferred': preferred(self.store),
                 'refreshed_at': float(settings.get('backup_refreshed_at', '0')),
                 'error': settings.get('backup_error', ''), 'matches': matches,
                 'matched': sum(m['matched'] for m in matches), 'total': len(matches)}
@@ -98,7 +99,7 @@ class BackupAccount:
             if not source:
                 with self.store.connect() as db:
                     db.execute('DELETE FROM backup_channels')
-                    db.execute("DELETE FROM settings WHERE key IN ('backup_source','backup_refreshed_at','backup_error','preferred_account')")
+                    db.execute("DELETE FROM settings WHERE key IN ('backup_source','backup_refreshed_at','backup_error','preferred_account','live_preferred_account')")
                     db.execute("DELETE FROM favorite_source WHERE source_id LIKE 'backup:%'")
                 return self.status()
             primary = self.store.setting('source')

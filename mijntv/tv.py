@@ -16,9 +16,10 @@ from .player import Player
 from .tv_state import TVState
 from .logos import LogoCache
 from .recovery import SourceRecovery, retry_interval, buffered_audio_stall
+from .live_accounts import preferred as preferred_live, other as fallback_account
 from .failback import PrimaryReturn
 from .buffering import BufferHealth
-from .network_evidence import provider_dns_failed
+from .network_evidence import provider_dns_failed, provider_dns_route
 from .network import local_admin_urls
 from .display import Display
 from .catchup import phase
@@ -38,6 +39,8 @@ class TV:
         self.panel_mode = None
         self.panel_selected = 0
         self.menu_open = False
+        self.live_preferred_account = preferred_live(store)
+        self.live_preference_pending = False
         self.recording_zap_target = None
         self.recording_zap_choice = 0
         self.recording_zap_stopping = False
@@ -546,11 +549,44 @@ class TV:
                          bg=TILE, fg=WHITE, activebackground='#304a5a', activeforeground=WHITE,
                          bd=0, padx=18, pady=10, takefocus=False)
 
+    def live_preference(self):
+        return getattr(self,'live_preferred_account','primary')
+
+    def apply_live_preference(self, desired):
+        previous=getattr(self,'live_preferred_account',desired)
+        changed=previous!=desired or getattr(self,'live_preference_pending',False)
+        self.live_preferred_account=desired
+        if not changed:return
+        if not self.watching or self.playing_recording or not self.channels:
+            self.live_preference_pending=False
+            return
+        if self.recordings and self.recordings.required_channel():
+            self.live_preference_pending=True
+            return
+        self.live_preference_pending=False
+        channel=self.channels[self.selected]
+        current=next((s for s in channel.get('sources',[]) if s['id']==getattr(self,'active_source_id',None)),None)
+        candidate=next((s for s in channel.get('sources',[]) if s.get('account','primary')==desired),None)
+        manager=getattr(self,'primary_return',None)
+        if manager:
+            manager.preferred=desired
+            if current:manager.started(channel,current,time.monotonic())
+        if not candidate or (current and current.get('account','primary')==desired):return
+        self.recovery_pending=None;self.recovery_attempts=[];self.tried_sources=set()
+        monitor=getattr(self,'buffer_health',None)
+        if monitor is not None:monitor.new_session(time.monotonic())
+        if self.player:self.player.stop_and_wait()
+        if self.recordings:self.recordings.stop_view()
+        self.active_source_id=candidate['id']
+        logging.getLogger('mijntv.stream').info('stream_live_preference account=%s channel_id=%s',desired,channel['id'])
+        self.start_stream(channel)
+
     def refresh(self):
         old_id = self.channels[self.selected]['id'] if self.channels and self.selected < len(self.channels) else None
         self.channels = self.store.favorites(playback=True)
         self.selected = next((i for i,c in enumerate(self.channels) if c['id']==old_id), min(self.selected, max(0,len(self.channels)-1)))
         self.page = self.selected // 10
+        self.apply_live_preference(preferred_live(self.store))
         if not self.watching:
             self.render()
         if self.watching and not self.playing_recording:
@@ -1172,6 +1208,7 @@ class TV:
             if getattr(self, 'primary_return', None) and not self.playing_recording:
                 current = next((s for s in self.channels[self.selected].get('sources', [])
                                 if s['id'] == self.active_source_id), channel)
+                self.primary_return.preferred=self.live_preference()
                 self.primary_return.started(self.channels[self.selected], current, time.monotonic())
             self.root.focus_force()
             self.loading_started = time.monotonic()
@@ -1379,7 +1416,7 @@ class TV:
                     logging.getLogger('mijntv.stream').info('stream_preference_deferred')
                     return
                 # Keep the current screen's cached sources in the same order as the database.
-                channel['sources'].sort(key=lambda source: (source.get('account', 'primary') != 'primary', source['id'] != source_id))
+                channel['sources'].sort(key=lambda source: (source.get('account', 'primary') != self.live_preference(), source['id'] != source_id))
                 self.recovery_policy().healthy(channel['id'],source_id)
                 self.remembered_source = (channel['id'], source_id)
                 self.tried_sources = {source_id}
@@ -1487,9 +1524,14 @@ class TV:
             self.show_error('DNS-storing. Alternatief serveradres voor hetzelfde account wordt gebruikt…')
             self.start_stream(channel)
             return
-        provider_dns_outage = (reason != 'spoken_subtitles'
-                               and (provider_dns_failed(getattr(self.store, 'path', None)) or endpoint_manager.exhausted('primary')))
-        dns_failure = provider_dns_outage and active.get('account', 'primary') == 'primary'
+        failed_roles=set()
+        if reason!='spoken_subtitles':
+            if provider_dns_failed(getattr(self.store,'path',None)) or endpoint_manager.exhausted('primary'):failed_roles.add('primary')
+            if provider_dns_route(getattr(self.store,'path',None),'backup')[0]=='exhausted' or endpoint_manager.exhausted('backup'):failed_roles.add('backup')
+        provider_dns_outage=bool(failed_roles)
+        dns_failure=active.get('account','primary') in failed_roles
+        preferred=self.live_preference()
+        fallback=fallback_account(preferred)
         if (not dns_failure and reason=='stalled' and buffered_audio_stall(snapshot,now)
                 and policy.retry_player(channel_id,active_id,now)):
             # Audio/demuxing still advance and data is buffered: restart the
@@ -1520,11 +1562,11 @@ class TV:
         from .account_health import usable
         sources=[s for s in sources if usable(self.store,s.get('account','primary'))]
         if provider_dns_outage:
-            sources=[s for s in sources if s.get('account', 'primary') == 'backup']
+            sources=[s for s in sources if s.get('account', 'primary') not in failed_roles]
         ready=policy.available(channel_id,sources,now)
         if provider_dns_outage and not ready:
             self.defer_recovery(reason,snapshot,policy.next_available(channel_id,sources,now) if sources else now+30)
-            self.show_error('DNS-storing bij de hoofdprovider. Wachten op een beschikbare backupbron…')
+            self.show_error('DNS-storing bij een provider. Wachten op een ander beschikbaar account…')
             return
         if sources and not ready:
             self.defer_recovery('source_cooldown',snapshot,policy.next_available(channel_id,sources,now))
@@ -1541,19 +1583,19 @@ class TV:
             role = active.get('account', 'primary')
             monitor = getattr(self, 'buffer_health', None)
             force_backup = dns_failure or reason == 'buffer_budget' or (monitor is not None and monitor.backup_due(now))
-            primary = [s for s in untried if s.get('account', 'primary') == 'primary']
-            backups = [s for s in ready if s.get('account', 'primary') == 'backup' and s.get('id') != active_id]
+            primary = [s for s in untried if s.get('account', 'primary') == preferred]
+            backups = [s for s in ready if s.get('account', 'primary') == fallback and s.get('id') != active_id]
             # Keep one shared minute, including startup of the trial source.
             # Reserve the final global recovery attempt for a backup account.
-            alternative = (primary[0] if role == 'primary' and not force_backup and primary
+            alternative = (primary[0] if role == preferred and not force_backup and primary
                            and len(self.recovery_attempts) < 6 else backups[0] if backups else None)
             if alternative is None:
-                self.defer_recovery('buffer_budget' if role == 'primary' else reason, snapshot, now+60)
+                self.defer_recovery('buffer_budget' if role == preferred else reason, snapshot, now+60)
                 self.show_error('Buffertekort vastgesteld. Er is nu geen andere vrije bron beschikbaar.')
                 return
         other_account=alternative and alternative.get('account','primary')!=active.get('account','primary')
         if reason in ('buffering', 'buffer_budget'):
-            buffer_rescue = bool(other_account and active.get('account','primary') == 'primary'
+            buffer_rescue = bool(other_account and active.get('account','primary') == preferred
                                  and not getattr(monitor, 'backup_attempted', False))
         buffer_rescue = buffer_rescue or bool(dns_failure and other_account)
         # A fresh second account may rescue an exhausted variant budget, but the
@@ -1574,7 +1616,7 @@ class TV:
                      'stream_policy_fallback' if reason == 'spoken_subtitles' else 'stream_fallback',
                      alternative['id'], alternative.get('group_name', ''))
         log.info('stream_reopen attempt=%s', len(self.recovery_attempts))
-        self.show_error('DNS-storing bij de hoofdprovider. Overschakelen naar backup…' if dns_failure
+        self.show_error('DNS-storing. Overschakelen naar het andere kijkaccount…' if dns_failure
                         else 'Uitzending onderbroken. Verbinding wordt hersteld…')
         if self.player:
             if reason in ('buffering','buffer_budget'):
@@ -1600,7 +1642,7 @@ class TV:
             # MPV initialization must not silently restart the recovery minute.
             if (monitor is not None and monitor.key and monitor.key[0] == channel['id']
                     and monitor.backup_due(now) and not monitor.budget_reported
-                    and source.get('account','primary') == 'primary' and not pinned):
+                    and source.get('account','primary') == self.live_preference() and not pinned):
                 monitor.budget_reported = True
                 self.recover_stream('buffer_budget')
                 changed = self.active_source_id != source['id']
@@ -1612,6 +1654,7 @@ class TV:
         if getattr(monitor, 'pinned', False) and not pinned:
             monitor.reported = monitor.budget_reported = False
         monitor.pinned = pinned
+        monitor.preferred = self.live_preference()
         snapshot = self.player.snapshot()
         action = monitor.observe(channel['id'], source, getattr(self, 'source_attempt_serial', 0), snapshot,
                                  now, loading=getattr(self, 'loading', False))
@@ -1629,7 +1672,7 @@ class TV:
             changed = self.active_source_id != source['id']
             if changed:
                 monitor.switched(context, now)
-                if any(s.get('id') == self.active_source_id and s.get('account') == 'backup' for s in channel.get('sources', [])):
+                if any(s.get('id') == self.active_source_id and s.get('account','primary') != self.live_preference() for s in channel.get('sources', [])):
                     monitor.backup_attempted = True
         from .reliability import account_key
         for report in monitor.drain():

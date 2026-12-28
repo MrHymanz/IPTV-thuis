@@ -499,7 +499,8 @@ class Store:
     def remember_source(self, favorite_id, source_id):
         favorite = next((f for f in self.favorites(playback=True) if f['id'] == favorite_id), None)
         source = next((s for s in (favorite or {}).get('sources', []) if s['id'] == source_id), None)
-        if not source or source.get('account', 'primary') != 'primary':
+        from .live_accounts import preferred
+        if not source or source.get('account', 'primary') != preferred(self):
             return
         with self.connect(timeout=0) as db:
             db.execute('INSERT OR REPLACE INTO favorite_source VALUES (?,?)', (favorite_id, source_id))
@@ -537,7 +538,8 @@ class Store:
             backup = BackupAccount(self)
             from .account_health import usable
             usable_accounts={role:usable(self,role) for role in ('primary','backup')}
-            preferred_account = 'primary'
+            from .live_accounts import preferred
+            preferred_account = preferred(self)
             result = []
             for row in rows:
                 item = dict(row)

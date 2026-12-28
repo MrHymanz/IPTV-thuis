@@ -25,6 +25,16 @@ class ServerTests(unittest.TestCase):
         self.port = self.server.server_address[1]
         self.addCleanup(self.cleanup)
 
+    def test_live_preference_changes_only_the_requested_setting(self):
+        original='https://primary.test/get.php?username=one&password=private'
+        self.store.set_setting('source',original)
+        self.store.set_setting('backup_source','https://extra.test/get.php?username=two&password=private')
+        status,body=self.request('POST','/api/backup-account/preference',{'account':'backup'})
+        self.assertEqual(status,200)
+        self.assertEqual(json.loads(body)['backup']['preferred'],'backup')
+        self.assertEqual(self.store.setting('source'),original)
+        self.assertEqual(self.store.setting('live_preferred_account'),'backup')
+
     def test_alternate_endpoints_api_requires_admin_and_does_not_change_accounts(self):
         self.store.set_setting('source','https://primary.test/get.php?username=main&password=private')
         status,_=self.request('GET','/api/provider-endpoints',auth=False)
@@ -65,7 +75,7 @@ class ServerTests(unittest.TestCase):
     def test_management_routes_require_admin_and_csrf(self):
         for path in ('/api/network','/api/search?q=test','/api/vod-sources?kind=movie&id=7','/api/series-status?id=7','/api/provider-endpoints'):
             self.assertEqual(self.request('GET',path,auth=False)[0],401)
-        for path in ('/api/network','/api/vod-sources/block','/api/vod-sources/probe','/api/series-refresh','/api/provider-endpoints','/api/provider-endpoints/test'):
+        for path in ('/api/network','/api/vod-sources/block','/api/vod-sources/probe','/api/series-refresh','/api/provider-endpoints','/api/provider-endpoints/test','/api/backup-account/preference'):
             self.assertEqual(self.request('POST',path,{},auth=False)[0],401)
             self.assertEqual(self.request('POST',path,{},custom=False)[0],403)
             self.assertEqual(self.request('POST',path,{},origin='https://other.invalid')[0],403)

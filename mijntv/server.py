@@ -315,7 +315,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get('Content-Length', '0'))
             limit = 256*1024 if path.startswith('/api/mobile-library') or path == '/api/mobile/library/import' else 16384 if path.startswith(('/api/mobile/', '/api/artwork-settings')) else MAX_PLAYLIST if path == '/api/import/file' else MAX_PLAYLIST * 2
-            if path.startswith(('/api/network','/api/vod-sources','/api/series-refresh','/api/provider-endpoints')):limit=16384
+            if path.startswith(('/api/network','/api/vod-sources','/api/series-refresh','/api/provider-endpoints','/api/backup-account/preference')):limit=16384
             if not 0 < length <= limit:
                 self.reply(413, {'error': 'Aanvraag te groot.' if path.startswith(('/api/mobile/', '/api/artwork-settings')) else 'Upload te groot (maximaal 512 MB M3U).'}); return
             if path == '/api/import/file':
@@ -383,6 +383,10 @@ class Handler(BaseHTTPRequestHandler):
             elif path == '/api/backup-account':
                 source = xtream_playlist_url(data['server'], data['username'], data['password']) if data.get('server') else data.get('url', '')
                 result['backup'] = BackupAccount(store).save(source)
+            elif path == '/api/backup-account/preference':
+                from .live_accounts import save
+                save(store,data.get('account'))
+                result['backup']=BackupAccount(store).status()
             elif path == '/api/backup-account/refresh':
                 result['backup'] = BackupAccount(store).refresh()
             elif path == '/api/storage':

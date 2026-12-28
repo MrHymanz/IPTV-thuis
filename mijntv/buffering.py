@@ -5,6 +5,7 @@ import math
 
 class BufferHealth:
     def __init__(self):
+        self.preferred = 'primary'
         self.key = None
         self.incident = None
         self.reports = []
@@ -23,7 +24,7 @@ class BufferHealth:
         key = (channel,source.get('id'),attempt,source.get('account','primary'))
         if key != self.key:
             if self.key: self._flush(now)
-            if self.key and (self.key[0] != channel or (self.key[3] == 'backup' and key[3] == 'primary' and self.incident is None)):
+            if self.key and (self.key[0] != channel or (self.key[3] != self.preferred and key[3] == self.preferred and self.incident is None)):
                 self.incident = None
                 self.backup_attempted = False
             self.key = key
@@ -96,7 +97,7 @@ class BufferHealth:
                 self.incident = bad_samples[0][0] if bad_samples else now
             self.reported = True
             action = 'alternative'
-        if (self.incident is not None and key[3] == 'primary' and now-self.incident >= 60
+        if (self.incident is not None and key[3] == self.preferred and now-self.incident >= 60
                 and not improved and not self.budget_reported):
             self.budget_reported = True
             action = 'backup'

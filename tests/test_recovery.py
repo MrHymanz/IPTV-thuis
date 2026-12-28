@@ -146,6 +146,38 @@ class RecoveryTests(unittest.TestCase):
         self.recover(160)
         self.assertEqual(self.tv.active_source_id,'third')
 
+    def test_reversed_live_preference_tries_extra_variants_then_original_account(self):
+        tv=self.tv;tv.live_preferred_account='backup';tv.active_source_id='new1';tv.tried_sources={'new1'}
+        tv.channels=[{'id':'favorite','sources':[{'id':'new1','account':'backup'},{'id':'new2','account':'backup'},
+                     {'id':'old','account':'primary'}]}]
+        with patch('mijntv.tv.time.monotonic',return_value=100):tv.recover_stream('buffering')
+        self.assertEqual(tv.active_source_id,'new2')
+        with patch('mijntv.tv.time.monotonic',return_value=160):tv.recover_stream('buffer_budget')
+        self.assertEqual(tv.active_source_id,'old')
+
+    def test_dns_failure_of_preferred_extra_account_uses_original_directly(self):
+        tv=self.tv;tv.live_preferred_account='backup';tv.active_source_id='new1'
+        tv.channels=[{'id':'favorite','sources':[{'id':'new1','account':'backup'},{'id':'new2','account':'backup'},
+                     {'id':'old','account':'primary'}]}]
+        with patch('mijntv.tv.provider_dns_route',return_value=('exhausted',0)):
+            tv.recover_stream('eof')
+        self.assertEqual(tv.active_source_id,'old')
+        tv.start_stream.assert_called_once()
+
+    def test_preference_switch_keeps_channel_and_waits_for_pinned_recording(self):
+        tv=self.tv;tv.live_preferred_account='primary';tv.live_preference_pending=False;tv.active_source_id='old'
+        tv.channels=[{'id':'favorite','sources':[{'id':'new','account':'backup'},{'id':'old','account':'primary'}]}]
+        tv.recordings=Mock();tv.recordings.required_channel.return_value={'id':'favorite'}
+        tv.apply_live_preference('backup')
+        self.assertEqual(tv.active_source_id,'old');tv.start_stream.assert_not_called()
+        self.assertTrue(tv.live_preference_pending)
+        tv.recordings.required_channel.return_value=None
+        tv.apply_live_preference('backup')
+        self.assertEqual(tv.active_source_id,'new')
+        tv.start_stream.assert_called_once_with(tv.channels[0])
+        self.assertEqual(tv.selected,0);self.assertFalse(tv.live_preference_pending)
+        tv.recordings.stop_view.assert_called_once()
+
     def test_dns_tries_same_source_via_alternate_once_then_switches_account(self):
         import hashlib,json
         tv=self.tv;tv.active_source_id='a';tv.tried_sources={'a'}

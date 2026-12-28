@@ -1,6 +1,6 @@
 'use strict';
 const $ = id => document.getElementById(id);
-let offset = 0, total = 0, favorites = [], busy = false, searchVersion = 0;
+let offset = 0, total = 0, favorites = [], busy = false, searchVersion = 0, livePreferred = 'primary';
 function message(text, error = false) { $('message').textContent = text; $('message').className = error ? 'error' : ''; $('message').hidden = false; }
 async function api(path, body) {
   const file = body instanceof File;
@@ -279,8 +279,11 @@ $('overscan-reset').onclick = () => { $('overscan-x').value = 0; $('overscan-y')
 
 async function loadBackup() {
   const backup = await api('/api/backup-account');
+  livePreferred=backup.preferred||'primary';
+  $('live-preferred-account').value=livePreferred;
+  $('live-preferred-account').querySelector('[value=backup]').disabled=!backup.configured||backup.health?.blocked;
   $('backup-status').textContent = backup.configured
-    ? `Backupaccount ingesteld · ${backup.matched} van ${backup.total} favorieten gematcht · voorkeur: ${backup.preferred === 'backup' ? 'backupaccount' : 'oorspronkelijk account'}. ${backup.health?.blocked?'Niet bruikbaar: account is verlopen of geblokkeerd; wordt automatisch overgeslagen.':backup.error || ''}`
+    ? `Backupaccount ingesteld · ${backup.matched} van ${backup.total} favorieten gematcht · live-tv-voorkeur: ${backup.preferred === 'backup' ? 'backupaccount' : 'oorspronkelijk account'}. ${backup.health?.blocked?'Niet bruikbaar: account is verlopen of geblokkeerd; wordt automatisch overgeslagen.':backup.error || ''}`
     : 'Nog geen backupaccount ingesteld. Je huidige account en favorieten blijven behouden.';
   $('backup-refresh').disabled = !backup.configured;
   $('backup-remove').disabled = !backup.configured;
@@ -293,6 +296,7 @@ async function loadBackup() {
     $('backup-matches').append(row);
   }
 }
+$('live-preferred-form').onsubmit=event=>{event.preventDefault();mutate('/api/backup-account/preference',{account:$('live-preferred-account').value},'Voorkeur voor live-tv opgeslagen.');};
 $('backup-form').onsubmit = async event => {
   event.preventDefault();
   await mutate('/api/backup-account', {server:$('backup-server').value.trim(),
@@ -347,7 +351,7 @@ async function loadAccountQuality() {
     const number=value=>value===null?'—':Number(value).toLocaleString('nl-NL',{maximumFractionDigits:2});
     const body=table.createTBody();
     for(const account of result.accounts){
-      const label=account.account==='primary'?'Hoofdaccount':account.account==='backup'?'Backupaccount':'Eerder account';
+      const label=(account.account==='primary'?'Oorspronkelijk account':account.account==='backup'?'Extra account':'Eerder account')+(account.account===livePreferred?' · live-tv-voorkeur':'');
       const values=[label+' · '+(account.server||account.identity),number(account.hours)+' uur',number(account.faults),number(account.faults_per_hour),number(account.buffer_seconds/60)+' min ('+number(account.buffer_percent)+'%)',number(account.black_seconds/60)+' min',number(account.switches),account.average_startup_seconds===null?'—':number(account.average_startup_seconds)+' sec'];
       const row=body.insertRow();for(const value of values){const td=row.insertCell();td.textContent=value;}
     }

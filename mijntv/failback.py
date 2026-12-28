@@ -35,7 +35,7 @@ class PrimaryProbe:
     def run(self):
         try:
             with self.lock, self.hub.lock:
-                key = self.hub.account_key('primary')
+                key = self.hub.account_key(self.source.get('account','primary'))
                 if (self.stop.is_set() or key in self.hub.occupied_accounts()
                         or (self.hub.mobile and self.hub.mobile['key'] == key)):
                     return False
@@ -100,6 +100,7 @@ class PrimaryReturn:
     def __init__(self, hub):
         self.hub = hub
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='primary-check')
+        self.preferred = 'primary'
         self.key = None
         self.due = None
         self.probe = self.future = self.candidate = None
@@ -109,7 +110,7 @@ class PrimaryReturn:
         self.probe = self.future = self.candidate = None
 
     def started(self, channel, source, now):
-        key = (channel['id'], source['id']) if source.get('account', 'primary') == 'backup' else None
+        key = (channel['id'], source['id']) if source.get('account', 'primary') != self.preferred else None
         same_backup_session = bool(key and self.key and key[0] == self.key[0])
         self.cancel()
         if key != self.key:
@@ -129,7 +130,7 @@ class PrimaryReturn:
             self.due = now+INTERVAL
             logging.getLogger('mijntv.stream').info('stream_primary_check result=%s source_id=%s',
                 'healthy' if healthy else 'not_ready', candidate['id'])
-            key = self.hub.account_key('primary')
+            key = self.hub.account_key(self.preferred)
             if (key in self.hub.occupied_accounts()
                     or (self.hub.mobile and self.hub.mobile['key'] == key)):
                 self.due = now+60
@@ -137,13 +138,13 @@ class PrimaryReturn:
             return candidate if healthy and any(s['id'] == candidate['id'] for s in sources) else None
         if self.due is None or now < self.due: return None
         self.due = now+INTERVAL
-        key = self.hub.account_key('primary')
+        key = self.hub.account_key(self.preferred)
         if (key in self.hub.occupied_accounts()
                 or (self.hub.mobile and self.hub.mobile['key'] == key)):
             # Try again soon after the account becomes free without opening a stream.
             self.due = now+60
             return None
-        self.candidate = next((s for s in sources if s.get('account', 'primary') == 'primary'), None)
+        self.candidate = next((s for s in sources if s.get('account', 'primary') == self.preferred), None)
         if self.candidate:
             self.probe = PrimaryProbe(self.hub, channel, self.candidate)
             self.future = self.executor.submit(self.probe.run)
