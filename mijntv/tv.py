@@ -39,6 +39,8 @@ class TV:
         self.panel_mode = None
         self.panel_selected = 0
         self.menu_open = False
+        self.programme_pointer_navigation = False
+        self.programme_pointer_target = None
         self.live_preferred_account = preferred_live(store)
         self.live_preference_pending = False
         self.recording_zap_target = None
@@ -246,6 +248,7 @@ class TV:
         self.build_menu()
         self.root.bind('<Key>', self.key)
         self.root.bind('<KeyRelease>', self.release_seek)
+        self.root.bind('<Motion>', self.programme_pointer_motion, add='+')
         self.root.bind('<FocusOut>', lambda event: self.reset_inputs())
         self.root.after(250, self.update_recording_progress)
         self.root.bind('<F11>', self.toggle_fullscreen)
@@ -460,9 +463,11 @@ class TV:
     def cast_playback_menu(self):
         if not self.playing_cast:
             return
-        label = dict(QUALITIES)[quality(getattr(self, 'cast_quality', 'auto'))]
+        params = self.player.snapshot().get('video-params') if self.player else None
+        actual = ('nu '+str(params['w'])+'×'+str(params['h']) if isinstance(params,dict)
+                  and all(type(params.get(k)) is int and params[k]>0 for k in ('w','h')) else 'beeld wordt bepaald')
         self.show_programme_actions('YouTube · Tijdens het kijken', [
-            ('Videokwaliteit · '+label, self.cast_quality_menu),
+            ('Videokwaliteit · '+actual, self.cast_quality_menu),
             ('Cast stoppen', self.go_home)])
 
     def cast_quality_menu(self):
@@ -923,10 +928,44 @@ class TV:
 
     def render_programme_actions(self):
         for index, button in enumerate(self.programme_dialog_rows.winfo_children()):
-            button.configure(bg=AMBER if index == self.programme_action_selected else '#304453',
-                             fg=BG if index == self.programme_action_selected else WHITE)
+            selected = index == self.programme_action_selected
+            button.configure(bg=AMBER if selected else '#304453', fg=BG if selected else WHITE,
+                             activebackground=AMBER if selected else '#304453', activeforeground=BG if selected else WHITE)
         self.programme_dialog.place(relx=.5, rely=.5, anchor='center')
         self.programme_dialog.lift()
+        self.align_programme_pointer()
+
+    def align_programme_pointer(self):
+        # Some remotes send arrows as keys but OK as mouse button 1. Keep that
+        # click over the selected action until the user actually moves a mouse.
+        if not getattr(self,'programme_pointer_navigation',False):
+            return
+        self.programme_dialog.update_idletasks()
+        buttons = self.programme_dialog_rows.winfo_children()
+        if not buttons or not 0<=self.programme_action_selected<len(buttons):
+            return
+        button = buttons[self.programme_action_selected]
+        if not button.winfo_ismapped():
+            return
+        x,y = button.winfo_width()//2,button.winfo_height()//2
+        self.programme_pointer_target = (button.winfo_rootx()+x,button.winfo_rooty()+y)
+        self.programme_pointer_warping = True
+        button.event_generate('<Motion>',warp=True,x=x,y=y)
+        self.root.after_idle(self.finish_programme_pointer_warp)
+
+    def finish_programme_pointer_warp(self):
+        self.programme_pointer_warping = False
+        self.programme_pointer_motion(None)
+
+    def programme_pointer_motion(self, event):
+        target = getattr(self,'programme_pointer_target',None)
+        if (not getattr(self,'programme_pointer_navigation',False) or target is None
+                or getattr(self,'programme_pointer_warping',False)):
+            return
+        current = self.root.winfo_pointerxy()
+        if abs(current[0]-target[0])+abs(current[1]-target[1])>4:
+            self.programme_pointer_navigation = False
+            self.programme_pointer_target = None
 
     def close_programme_actions(self):
         self.programme_actions = None
@@ -2015,6 +2054,7 @@ class TV:
             if key in ('Escape', 'BackSpace', 'XF86Back', 'XF86Stop', 'Left'):
                 self.close_programme_actions()
             elif key in ('Up', 'Down'):
+                self.programme_pointer_navigation = True
                 self.programme_action_selected = max(0, min(len(self.programme_actions)-1,
                                                            self.programme_action_selected+(-1 if key == 'Up' else 1)))
                 self.render_programme_actions()
@@ -2062,6 +2102,7 @@ class TV:
                 self.menu_choose()
             return 'break'
         if key == 'Down' and getattr(self, 'playing_cast', False):
+            self.programme_pointer_navigation = True
             self.cast_playback_menu()
             return 'break'
         if key in ('Escape','BackSpace','XF86Back','XF86Stop') and getattr(self, 'playing_cast', False):

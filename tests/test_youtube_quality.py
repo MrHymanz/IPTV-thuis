@@ -112,6 +112,27 @@ class CastQualityMenuTests(unittest.TestCase):
         options[1][1]()
         self.assertEqual(self.tv.cast_quality,'1080')
 
+    def test_first_menu_displays_actual_resolution_instead_of_promising_best_quality(self):
+        self.tv.player.snapshot.return_value={'video-params':{'w':640,'h':360}}
+        self.tv.cast_playback_menu()
+        title,choices=self.tv.show_programme_actions.call_args.args
+        self.assertIn('640×360',choices[0][0])
+        self.assertNotIn('Beste',choices[0][0])
+
+    def test_arrow_navigation_places_remote_mouse_ok_over_selected_button(self):
+        tv=self.tv;tv.programme_pointer_navigation=True;tv.programme_action_selected=1
+        tv.root=Mock();tv.programme_dialog=Mock();tv.programme_dialog_rows=Mock();button=Mock()
+        tv.programme_dialog_rows.winfo_children.return_value=[Mock(),button]
+        button.winfo_ismapped.return_value=True;button.winfo_width.return_value=300;button.winfo_height.return_value=40
+        button.winfo_rootx.return_value=100;button.winfo_rooty.return_value=200
+        tv.align_programme_pointer()
+        self.assertEqual(tv.programme_pointer_target,(250,220))
+        button.event_generate.assert_called_once_with('<Motion>',warp=True,x=150,y=20)
+        tv.root.winfo_pointerxy.return_value=(250,220);tv.finish_programme_pointer_warp()
+        tv.programme_pointer_motion(Mock());self.assertTrue(tv.programme_pointer_navigation)
+        tv.root.winfo_pointerxy.return_value=(400,300)
+        tv.programme_pointer_motion(Mock());self.assertFalse(tv.programme_pointer_navigation)
+
     def test_down_opens_cast_controls_without_stopping_or_zapping(self):
         tv=self.tv;tv.restore_pending=False;tv.menu_open=False;tv.cast_pairing_visible=False
         tv.discover=None;tv.programme_actions=None;tv.recording_zap_target=None

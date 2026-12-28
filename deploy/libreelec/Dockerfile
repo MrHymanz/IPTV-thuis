@@ -23,7 +23,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 && r
 COPY --from=youtube-proof /usr/local/bin/node /usr/local/bin/node
 COPY --from=youtube-proof /app /opt/youtube-proof
 COPY --from=youtube-receiver /opt/iptv-cast /opt/iptv-cast
-RUN printf '%s\n' '--js-runtimes node' '--extractor-args youtube:player_client=mweb' '--check-formats' > /etc/yt-dlp.conf
+RUN printf '%s\n' '--js-runtimes node' '--extractor-args youtube:player_client=default' '--check-formats' > /etc/yt-dlp.conf
 RUN ln -s /opt/yt-dlp/bin/yt-dlp /usr/local/bin/yt-dlp
 ENV IPTV_YOUTUBE_CAST=1
 ARG VCS_REF=local

@@ -1,5 +1,5 @@
 """YouTube quality caps; selections never silently allow streams above the cap."""
-QUALITIES = (('auto', 'Beste beschikbaar (tot 1080p)'), ('1080', '1080p'),
+QUALITIES = (('auto', 'Automatisch (tot 1080p)'), ('1080', '1080p'),
              ('720', '720p'), ('480', '480p'), ('360', '360p'))
 
 
