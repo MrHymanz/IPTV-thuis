@@ -83,6 +83,28 @@ class MobileTests(unittest.TestCase):
         self.assertEqual(session['failure'], 'provider_denied')
         self.assertNotIn('private-password', session['failure'])
 
+    def test_browser_diagnostics_are_bounded_and_never_log_client_text_or_tokens(self):
+        player=self.play()
+        data={'token':player['token'],'event':'video_error','code':4,'ready_state':0,'network_state':3,
+              'url':'https://example.test/private-password','message':'untrusted-client-text'}
+        with self.assertLogs('mijntv.stream',level='INFO') as logs:
+            for _ in range(32):self.mobile.diagnostic(data)
+        text='\n'.join(logs.output)
+        self.assertEqual(len(logs.output),30)
+        self.assertIn('event=video_error',text)
+        for secret in [player['token'],'private-password','untrusted-client-text']:
+            self.assertNotIn(secret,text)
+        with self.assertRaises(ValueError):self.mobile.diagnostic(dict(data,code=True))
+        with self.assertRaises(ValueError):self.mobile.diagnostic(dict(data,event='untrusted-client-text'))
+
+    def test_asset_failure_reports_safe_context_without_provider_url(self):
+        player=self.play()
+        with self.assertLogs('mijntv.stream',level='INFO') as logs:
+            with self.assertRaises(ValueError):self.mobile.asset(player['token'],'segment000000.ts')
+        self.assertIn('mobile_asset_failed',logs.output[0])
+        self.assertIn('reason=not_ready',logs.output[0])
+        self.assertNotIn(player['token'],'\n'.join(logs.output))
+
     def test_movie_number_is_not_mistaken_for_http_status(self):
         session = {'process': Mock(stderr=io.BytesIO(
             b'Invalid data found when processing input https://provider.test/movie/user/password/403.mp4\n')),

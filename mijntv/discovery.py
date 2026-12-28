@@ -17,6 +17,27 @@ def search_query(value):
     return normalized(QUALITY.sub(' ', PREFIX.sub('', str(value))))
 
 
+def source_language(title):
+    # Provider prefixes describe a version, not a verified audio track.
+    title = re.sub(r'^\s*(?:(?:4K|8K|UHD|FHD|HD|SD)\s*[-|:]\s*)+', '', str(title), flags=re.I)
+    match = re.match(r'^\s*(NL|BE|EN|UK|US|FR|DE|ES|IT|PT|TR|AR)\s*[-|:]', title, re.I)
+    language = match[1].lower() if match else ''
+    return {'be':'nl', 'uk':'en', 'us':'en'}.get(language, language)
+
+
+def language_rank(reference, candidate):
+    wanted, offered = source_language(reference), source_language(candidate)
+    if wanted and offered == wanted:
+        return 0
+    if not offered:
+        return 2 if wanted else 0
+    if offered == 'en':
+        return 1
+    if not wanted and offered == 'nl':
+        return 2
+    return 3  # A different labelled language needs an explicit choice.
+
+
 def identity(title, data, identifier):
     year = str(data.get('year') or '')[:4]
     if not re.fullmatch(r'(?:19|20)\d{2}', year):

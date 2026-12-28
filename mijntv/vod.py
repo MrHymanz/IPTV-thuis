@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .catchup import Catchup, ProviderRequestError
 from .imdb import IMDbChart, title_key
-from .discovery import Discovery, identity
+from .discovery import Discovery, identity, language_rank
 
 REFRESH_SECONDS = 6 * 3600
 PAGE_SIZE = 60
@@ -725,12 +725,22 @@ class VOD:
         if signature != configuration[2][:16]:
             raise ValueError('Het provideraccount is gewijzigd. Open de titel opnieuw.')
         keys = [k for k in self.source_ids(kind, key) if k not in excluded and not self.source_blocked(kind,k)]
+        reference = json.loads(self._item(configuration,kind,identifier(key))['data'])
+        wanted = reference.get('series_title') or reference['title']
+        with self.store.connect() as db:
+            rows = db.execute('SELECT id,data FROM vod_items WHERE signature=? AND kind=? AND id IN ('+
+                              ','.join('?' for _ in keys)+')',(configuration[2],kind,*keys)).fetchall() if keys else []
+        languages = {}
+        for row in rows:
+            data = json.loads(row['data'])
+            languages[row['id']] = language_rank(wanted,data.get('series_title') or data['title'])
+        keys = [k for k in keys if languages.get(k,3)<3]
         if not keys:
             raise ValueError('Geen andere bron voor deze film of aflevering beschikbaar.')
         with self.store.connect() as db:
             health = {r['id']: (r['failed_until'] > time.time(),) for r in db.execute(
                 'SELECT * FROM vod_source_health WHERE signature=? AND kind=?', (configuration[2], kind))}
-        keys.sort(key=lambda k: health.get(k, (False,)))
+        keys.sort(key=lambda k: (health.get(k, (False,)),languages[k]))
         result = self._playback(kind, keys[0], signature)
         result['source_id'] = keys[0]
         result['source_count'] = len(keys)

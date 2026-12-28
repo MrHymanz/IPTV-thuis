@@ -8,7 +8,7 @@ import time
 
 from .catchup import Catchup
 from .account_health import usable
-from .discovery import identity, normalized
+from .discovery import identity, normalized, language_rank
 from .vod import VOD, REFRESH_SECONDS, identifier
 
 
@@ -176,14 +176,15 @@ class BackupMatches:
             data=json.loads(row['data']);score,reason=confidence(reference,data)
             if not score:continue
             items.append({'id':row['id'],'title':row['title'],'year':title_identity(data)[1],'score':score,'reason':reason,'preference':row['preference']})
-        items.sort(key=lambda item:(-item['score'],item['preference'],item['id']))
+        items.sort(key=lambda item:(language_rank(reference['title'],item['title']),-item['score'],item['preference'],item['id']))
         strong=[item for item in items if item['score']>=95]
         # Multiple quality copies are fine; conflicting known identities are not.
         identities=set()
         for row in candidates:
             if row['id'] in {item['id'] for item in strong}:
                 data=json.loads(row['data']);identities.add((media_id(data.get('imdb_id'),True),media_id(data.get('tmdb_id'))))
-        automatic=strong[0]['id'] if strong and len({x for x in identities if any(x)})<=1 else None
+        suitable=[item for item in strong if language_rank(reference['title'],item['title'])<3]
+        automatic=suitable[0]['id'] if suitable and len({x for x in identities if any(x)})<=1 else None
         self.primary.check(primary);self.catalog.check(configuration)
         with self.lock:unavailable=not sync and (signature,kind) not in self.workers and self.retry.get((signature,kind),0)>time.monotonic()
         state='unavailable' if unavailable else 'ready' if sync and sync['complete'] else 'partial' if sync else 'loading'

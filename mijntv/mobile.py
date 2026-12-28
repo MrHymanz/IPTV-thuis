@@ -449,6 +449,29 @@ class MobilePlayback:
             s['seen'] = time.monotonic()
             return self.status(token)
 
+    def diagnostic(self, data):
+        event = data.get('event')
+        if event not in ('video_error', 'hls_error', 'playing', 'reload', 'retry'):
+            raise ValueError('Ongeldige spelerdiagnose.')
+        values = {}
+        for field, maximum in (('code',4), ('ready_state',4), ('network_state',3)):
+            value = data.get(field,0)
+            if isinstance(value,bool) or not isinstance(value,int) or not 0 <= value <= maximum:
+                raise ValueError('Ongeldige spelerdiagnose.')
+            values[field] = value
+        with self.streams.lock:
+            session = self._session(data.get('token'))
+            count = session.get('diagnostic_count',0)
+            if count >= 30:
+                return {'recorded':False}
+            session['diagnostic_count'] = count+1
+            logging.getLogger('mijntv.stream').info(
+                'mobile_client event=%s kind=%s id=%s source_id=%s account=%s code=%s ready_state=%s network_state=%s native=%s state=%s decoded=%s generation=%s last_segment=%s',
+                event, session['kind'], session['id'], session.get('vod_source_id') or 'none',
+                session.get('account_role') or 'none', values['code'], values['ready_state'], values['network_state'],
+                self.seekable.enabled(session), session['state'], session['decoded'], session['seek_generation'], session['last_served'])
+        return {'recorded':True}
+
     def stop(self, token):
         with self.streams.lock:
             s = self._session(token)
@@ -467,6 +490,24 @@ class MobilePlayback:
             return self.status(session['token'])
 
     def asset(self, token, name):
+        try:
+            return self._asset(token, name)
+        except ValueError as error:
+            if isinstance(name,str) and re.fullmatch(r'(?:index|video|captions)\.m3u8|segment[0-9]{6,12}\.ts|caption[0-9]{6,12}\.vtt', name):
+                with self.streams.lock:
+                    s = self.sessions.get(token)
+                    if s and s.get('asset_errors',0)<10:
+                        s['asset_errors'] = s.get('asset_errors',0)+1
+                        reason = {'Videosegment wordt nog voorbereid.':'not_ready',
+                                  'Er is een ander afspeelmoment gekozen.':'superseded',
+                                  'De aanbieder reageert te langzaam bij het spoelen.':'segment_timeout'}.get(str(error),'unavailable')
+                        logging.getLogger('mijntv.stream').info(
+                            'mobile_asset_failed kind=%s id=%s source_id=%s account=%s asset=%s reason=%s native=%s generation=%s last_segment=%s',
+                            s['kind'],s['id'],s.get('vod_source_id') or 'none',s.get('account_role') or 'none',
+                            name,reason,self.seekable.enabled(s),s['seek_generation'],s['last_served'])
+            raise
+
+    def _asset(self, token, name):
         if not re.fullmatch(r'(?:index|video|captions)\.m3u8|segment[0-9]{6,12}\.ts|caption[0-9]{6,12}\.vtt', name):
             raise ValueError('Ongeldig videobestand.')
         caption=re.fullmatch(r'caption([0-9]{6,12})\.vtt',name)

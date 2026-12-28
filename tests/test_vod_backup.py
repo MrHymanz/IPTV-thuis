@@ -47,6 +47,33 @@ class BackupMatchTests(unittest.TestCase):
         self.primary._refresh(self.primary.configuration(),'movie')
         self.assertEqual(self.matches.offers('movie','7')['automatic'],'900')
 
+    def test_backup_matching_prefers_requested_language_then_english_over_foreign_ids(self):
+        self.movies.extend([
+            dict(self.movies[0],stream_id='100',name='FR - The Test Film HD (2026)'),
+            dict(self.movies[0],stream_id='101',name='IT - The Test Film HD (2026)')])
+        with self.store.connect() as db:db.execute("DELETE FROM vod_meta WHERE signature=? AND kind='movie'",(self.configuration[2],))
+        self.matches.catalog._refresh(self.configuration,'movie')
+        self.matches._index(self.configuration,'movie',complete=True)
+        self.assertEqual(self.matches.offers('movie','7')['automatic'],'900')
+        with self.assertRaisesRegex(ValueError,'Geen andere bron'):
+            self.matches.catalog.playback('movie','900',self.configuration[2][:16],excluded=('900',))
+        self.movies.append(dict(self.movies[0],stream_id='999',name='4K-NL - The Test Film (2026)'))
+        with self.store.connect() as db:db.execute("DELETE FROM vod_meta WHERE signature=? AND kind='movie'",(self.configuration[2],))
+        self.matches.catalog._refresh(self.configuration,'movie')
+        self.matches._index(self.configuration,'movie',complete=True)
+        self.assertEqual(self.matches.offers('movie','7')['automatic'],'999')
+
+    def test_foreign_only_match_needs_confirmation_even_when_imdb_matches(self):
+        self.movies[0]['name']='FR - The Test Film HD (2026)'
+        with self.store.connect() as db:db.execute("DELETE FROM vod_meta WHERE signature=? AND kind='movie'",(self.configuration[2],))
+        self.matches.catalog._refresh(self.configuration,'movie')
+        self.matches._index(self.configuration,'movie',complete=True)
+        offers=self.matches.offers('movie','7')
+        self.assertIsNone(offers['automatic'])
+        self.assertEqual(offers['items'][0]['score'],100)
+        with self.assertRaises(ValueError):self.matches.playback('movie','7')
+        self.assertIn('/900.mp4',self.matches.playback('movie','7','900',offers['backup_signature'])['url'])
+
     def test_series_mapping_uses_season_and_number_instead_of_provider_episode_ids(self):
         self.assertIn('/series/other/backup-private/5001.mkv',self.matches.playback('episode','100')['url'])
         self.assertIn('/series/other/backup-private/6001.mp4',self.matches.playback('episode','202')['url'])

@@ -110,7 +110,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.request('GET','/api/mobile/library',auth=False)[0],401)
         status,raw=self.request('GET','/api/mobile/library')
         self.assertEqual(status,200);self.assertEqual(json.loads(raw)['profile']['name'],'Thuis')
-        for path in ('/api/mobile/history/remove','/api/mobile/library','/api/mobile/library/import','/api/mobile/progress','/api/mobile/preferences','/api/mobile/tracks'):
+        for path in ('/api/mobile/history/remove','/api/mobile/library','/api/mobile/library/import','/api/mobile/progress','/api/mobile/preferences','/api/mobile/tracks','/api/mobile/diagnostic'):
             self.assertEqual(self.request('POST',path,{},auth=False)[0],401)
             self.assertEqual(self.request('POST',path,{},custom=False)[0],403)
         self.assertEqual(self.request('GET','/api/mobile/library?profile=unknown')[0],400)

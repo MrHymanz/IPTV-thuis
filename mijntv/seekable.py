@@ -1,5 +1,6 @@
 """A complete VOD timeline backed by one bounded, seekable transcoder."""
 import math
+import logging
 from pathlib import Path
 import shutil
 import signal
@@ -36,6 +37,12 @@ class SeekableVOD:
         if session['account'] in mobile.streams.occupied_accounts():
             mobile._stop(session, 'preempted', 'De tv of opname heeft dit account nodig. Probeer later opnieuw.')
             raise ValueError(session['message'])
+        if session.get('restart_logged',0)<30:
+            session['restart_logged'] = session.get('restart_logged',0)+1
+            logging.getLogger('mijntv.stream').info(
+                'mobile_transcoder_restart kind=%s id=%s source_id=%s account=%s from_segment=%s to_segment=%s generation=%s',
+                session['kind'],session['id'],session.get('vod_source_id') or 'none',session.get('account_role') or 'none',
+                session['first_segment'],index,session['seek_generation']+1)
         process = session['process']
         if process.poll() is None:
             process.kill()

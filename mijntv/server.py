@@ -345,6 +345,8 @@ class Handler(BaseHTTPRequestHandler):
                 result.update(self.server.library.progress(data))
             elif path == '/api/mobile/tracks':
                 result['player'] = self.server.mobile.select_tracks(data)
+            elif path == '/api/mobile/diagnostic':
+                result.update(self.server.mobile.diagnostic(data))
             elif path == '/api/mobile/preferences':
                 result['profile'] = self.server.library.preferences(data.get('profile', 'home'), data.get('preferences'))
             elif path == '/api/mobile-library':

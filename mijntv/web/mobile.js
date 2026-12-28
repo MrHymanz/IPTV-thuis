@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const video = $('video');
 let channels = [], recordings = [], filter = 'Alles', recordingFilter = 'saved', guide = [], guideDay = 0, guideGeneration = 0;
-let player = null, hls = null, request = null, playerGeneration = 0, playerTimer, heartbeat, retries = 0, restarting = false, attaching = false;
+let player = null, hls = null, request = null, playerGeneration = 0, playerTimer, heartbeat, retries = 0, restarting = false, attaching = false, recovering = false, clientReloaded = false;
 let playbackQueue = Promise.resolve();
 function playbackMutation(path, body) {
   const pending = playbackQueue.then(()=>api(path, body, true));
@@ -544,7 +544,7 @@ function showView() {
 }
 function clearVideo() {
   attaching=true; clearTimeout(playerTimer); clearInterval(heartbeat); if(hls){hls.destroy();hls=null;}
-  video.pause(); video.removeAttribute('src'); video.load(); origin=null;preview=null;lastPause=null;attaching=false;
+  video.pause(); video.removeAttribute('src'); video.load(); origin=null;preview=null;lastPause=null;
 }
 function setPlayerStage(phase, message='') {
   $('player-surface').dataset.phase=phase;
@@ -580,7 +580,7 @@ async function openPlayer(data, automatic=false) {
   video.controls=!['movie','episode'].includes(data.kind);$('fullscreen').disabled=true;
   if(['recording','movie','episode'].includes(data.kind)&&data.position===undefined)data={...data,position:resume(playbackKey(data))?.position||0};
   const generation=++playerGeneration, previous=player?.token || stored(sessionStorage,'iptv-mobile-session');
-  request={...data};$('backup-options').hidden=!data.library; restarting=false;clearVideo();player=null;
+  request={...data};$('backup-options').hidden=!data.library; restarting=false;clientReloaded=false;clearVideo();player=null;
   for(const id of ['timeline','rewind','forward','pause'])$(id).disabled=true;
   $('timeline').value=0;$('elapsed').textContent='0:00';$('total').textContent=data.kind==='live'?'Live':'…';
   setLoading(data.kind==='recording'?'Je opname openen…':'Een vrij kijkaccount zoeken…');
@@ -626,13 +626,27 @@ async function checkPlayer(generation) {
   try {const state=await api('/api/mobile/status?token='+encodeURIComponent(player.token));if(generation!==playerGeneration)return;handlePlayerState(state);}
   catch(error){if(generation===playerGeneration)failPlayer(error.message);}
 }
-async function recoverPlayer(message, generation=playerGeneration) {
-  if(!player||generation!==playerGeneration||!$('player').open)return;
+function playerDiagnostic(event) {
+  if(!player)return;
+  api('/api/mobile/diagnostic',{token:player.token,event,code:video.error?.code||0,ready_state:video.readyState,network_state:video.networkState}).catch(()=>{});
+}
+async function recoverPlayer(message, generation=playerGeneration, event='video_error') {
+  if(!player||generation!==playerGeneration||!$('player').open||recovering||restarting)return;
+  recovering=true;playerDiagnostic(event);
   try{
     const state=await api('/api/mobile/status?token='+encodeURIComponent(player.token));
     if(generation!==playerGeneration||handlePlayerState(state))return;
-  }catch(_){}
-  if(generation===playerGeneration)restartPlayer(message);
+    // A browser/network error does not prove that the provider source failed.
+    // Reattach a healthy VOD session once before opening another provider stream.
+    if(state.ready&&state.state==='playing'&&['movie','episode'].includes(player.kind)&&!clientReloaded){
+      clientReloaded=true;playerDiagnostic('reload');
+      player={...player,...state,initial_position:position()};clearVideo();
+      if(attachVideo(generation)!==false)heartbeat=setInterval(()=>checkPlayer(generation),10000);
+      return;
+    }
+    restartPlayer(message);
+  }catch(_){if(generation===playerGeneration)restartPlayer(message);}
+  finally{recovering=false;}
 }
 function renderPlayerLanguages(){
   const visible=!!player&&['movie','episode'].includes(player.kind);$('player-languages').hidden=!visible;
@@ -678,7 +692,7 @@ function attachVideo(generation) {
   if(nativeHls&&/Apple/.test(navigator.vendor)){video.src=player.playlist;video.load();tryPlay();}
   else if(window.Hls?.isSupported()){
     hls=new Hls({enableWorker:false,backBufferLength:90,maxBufferLength:25});
-    hls.on(Hls.Events.ERROR,(_,data)=>{if(data.fatal&&generation===playerGeneration)recoverPlayer('De videostream is onderbroken.',generation);});
+    hls.on(Hls.Events.ERROR,(_,data)=>{if(data.fatal&&generation===playerGeneration)recoverPlayer('De videostream is onderbroken.',generation,'hls_error');});
     hls.on(Hls.Events.MANIFEST_PARSED,tryPlay);hls.loadSource(player.playlist);hls.attachMedia(video);
   }else if(nativeHls){video.src=player.playlist;video.load();tryPlay();}
   else{attaching=false;failPlayer('Deze browser ondersteunt deze videospeler niet. Gebruik Safari op je iPhone of een actuele Chrome-browser.');playbackMutation('/api/mobile/stop',{token:player.token}).catch(()=>{});return false;}
@@ -686,6 +700,7 @@ function attachVideo(generation) {
 }
 function restartPlayer(message) {
   if(restarting||!request||!$('player').open)return;restarting=true;
+  playerDiagnostic('retry');
   const limit=['movie','episode'].includes(request.kind)?1:2;
   if(retries>=limit){stopFailedPlayer(message||'Deze stream reageert niet. Probeer later opnieuw of kies een andere titel.');return;}
   retries++;const generation=playerGeneration;const resume=player?.kind==='live'?0:position();setLoading((message?message+' ':'')+'Opnieuw verbinden · poging '+(retries+1)+' van '+(limit+1)+'…');
@@ -790,7 +805,7 @@ $('timeline').oninput=()=>{preview=Number($('timeline').value);$('elapsed').text
 $('timeline').onchange=()=>{const target=Number($('timeline').value);preview=null;seek(target);};
 for(const event of ['timeupdate','durationchange','loadedmetadata','seeked'])video.addEventListener(event,updateTimeline);
 video.addEventListener('ended',()=>{if(player&&['recording','movie','episode'].includes(player.kind)){store(localStorage,'iptv-position-'+playbackKey(request),null);saveVodProgress(true);scheduleNext();}});
-video.addEventListener('playing',()=>{if(player?.kind==='live'){store(localStorage,'iptv-last-live-'+homeContext.signature,player.id||request.id);heroPreviewKey='';renderHome();}$('player-loading').hidden=true;setPlayerStage('playing');updateTimeline();});
+video.addEventListener('playing',()=>{if(player&&!player.browser_started){player.browser_started=true;playerDiagnostic('playing');}if(player?.kind==='live'){store(localStorage,'iptv-last-live-'+homeContext.signature,player.id||request.id);heroPreviewKey='';renderHome();}$('player-loading').hidden=true;setPlayerStage('playing');updateTimeline();});
 video.addEventListener('waiting',()=>{if(player&&video.readyState<3)setLoading('Even laden…','buffering');});
 video.addEventListener('error',()=>{if(player&&!attaching&&$('player').open)recoverPlayer('De videostream kon niet worden geladen.');});
 for(const event of ['pause','play'])video.addEventListener(event,()=>{
