@@ -355,6 +355,8 @@ Bij automatische bron- en backupkeuze telt ook de taalindicatie in de providerna
 
 Bij een browserfout terwijl de backend nog afspeelt, opent de mobiele speler dezelfde stream één keer opnieuw voordat hij van bron wisselt. Het streamlog onderscheidt nu een backendstart (`mobile_ready`), werkelijk gestart afspelen in de browser (`mobile_client event=playing`), browserfoutcodes, ontbrekende videosegmenten en herstarts bij spoelen. De logging bevat geen kijksessietokens, providerwachtwoorden of vrije fouttekst van de browser.
 
+Het starten van een aflevering hergebruikt ongewijzigde metadata zonder de zoekindex opnieuw op te bouwen. De backupmatch leest eerst alleen de gekozen serieversie; passende alternatieven worden eenmaal bepaald. De melding tijdens die stap noemt de aflevering en bronnen. `mobile_vod_lookup` en `mobile_vod_match` meten deze voorbereiding apart van de videoconversie.
+
 Mobiel gebruikt automatisch een vrij kijk- of backupaccount. De tv en lopende opnames hebben voorrang; het aparte opnameaccount blijft gereserveerd. Als de tv het mobiele account nodig heeft, probeert mobiel een ander vrij account. Lokale opnames kosten geen providerverbinding. Terugkijken gebruikt voorlopig het oorspronkelijke providerarchief en is alleen beschikbaar als dat kijkaccount vrij is.
 
 Video wordt op het mediacenter omgezet naar HLS met H.264 en AAC. Safari gebruikt de ingebouwde speler; andere geschikte browsers gebruiken de lokaal meegeleverde hls.js. De speler ondersteunt pauzeren, volledig scherm, 15 seconden spoelen en stappen van maximaal 30 seconden bij vasthouden. Een opnamepositie wordt op je telefoon bewaard. Plannen en verwijderen wijzigen nu echte opnames.

@@ -129,7 +129,10 @@ class MobilePlayback:
                     attempted = tuple(previous.get('vod_attempted', ()))
                     if previous.get('vod_source_id') and previous.get('account_role') == 'primary' and previous.get('vod_source_count', 1) > 1:
                         attempted = (*attempted, previous['vod_source_id'])
+        lookup_at=time.monotonic()
         vod = self.vod.playback(kind, data.get('id'), data.get('signature'), excluded=attempted) if kind in ('movie', 'episode') else None
+        if vod:
+            logging.getLogger('mijntv.stream').info('mobile_vod_lookup kind=%s seconds=%.2f',kind,time.monotonic()-lookup_at)
         if kind == 'recording':
             row = next((r for r in self.recordings.list() if r['id'] == data.get('id')), None)
             if not row or not row['playable'] or row['state'] in ('queued', 'recording'):
@@ -149,8 +152,10 @@ class MobilePlayback:
                     raise RecordingConflict('Het backupaccount is verlopen of geblokkeerd. Controleer dit in het beheer.')
                 if backup_busy:
                     raise RecordingConflict('De kijkaccounts zijn bezet door de tv of een opname. Probeer het later opnieuw.')
+                match_at=time.monotonic()
                 try:alternate=self.vod_backups.playback(kind,str(data.get('id')),data.get('backup_id'),data.get('backup_signature'))
                 except ValueError as error:raise RecordingConflict(str(error)) from None
+                logging.getLogger('mijntv.stream').info('mobile_vod_match kind=%s seconds=%.2f',kind,time.monotonic()-match_at)
                 vod_role='backup'
         with self.streams.lock:
             if self.closed.is_set():

@@ -1480,6 +1480,7 @@ class TV:
     def recovery_policy(self):
         policy=getattr(self,'source_recovery',None)
         if policy is None:policy=self.source_recovery=SourceRecovery()
+        policy.preferred=self.live_preference()
         return policy
 
     def defer_recovery(self,reason,snapshot,due):

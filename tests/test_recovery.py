@@ -13,6 +13,16 @@ except ModuleNotFoundError as error:
         TV=importlib.import_module('mijntv.tv').TV
 
 class RecoveryTests(unittest.TestCase):
+    def test_source_policy_honors_extra_account_preference_after_zap_or_restart(self):
+        tv=self.tv;tv.live_preferred_account='backup'
+        sources=[{'id':'original','account':'primary'},{'id':'extra','account':'backup'}]
+        policy=tv.recovery_policy()
+        self.assertEqual(policy.available('favorite',sources,0)[0]['id'],'extra')
+        policy.failed('favorite','extra',1,0)
+        self.assertEqual(policy.available('favorite',sources,1)[0]['id'],'original')
+        tv.live_preferred_account='primary'
+        self.assertEqual(tv.recovery_policy().available('favorite',sources,1000)[0]['id'],'original')
+
     def test_busy_preference_write_keeps_polling_and_hides_expired_banner(self):
         tv=self.tv
         tv.root=Mock();tv.banner=Mock();tv.store=Mock();tv.store.setting.return_value=''

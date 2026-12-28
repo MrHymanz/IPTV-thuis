@@ -583,7 +583,7 @@ async function openPlayer(data, automatic=false) {
   request={...data};$('backup-options').hidden=!data.library; restarting=false;clientReloaded=false;clearVideo();player=null;
   for(const id of ['timeline','rewind','forward','pause'])$(id).disabled=true;
   $('timeline').value=0;$('elapsed').textContent='0:00';$('total').textContent=data.kind==='live'?'Live':'…';
-  setLoading(data.kind==='recording'?'Je opname openen…':'Een vrij kijkaccount zoeken…');
+  setLoading(data.kind==='recording'?'Je opname openen…':data.kind==='episode'?'Je aflevering en beschikbare bronnen opzoeken…':data.kind==='movie'?'Je film en beschikbare bronnen opzoeken…':'Een vrij kijkaccount zoeken…');
   $('player-message').textContent='De tv en opnames houden voorrang.';$('player-title').textContent='Verbinden…';$('player-channel').textContent='';
   if(!$('player').open)$('player').showModal();
   try {

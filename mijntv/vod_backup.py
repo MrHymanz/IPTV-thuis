@@ -199,7 +199,9 @@ class BackupMatches:
             raise ValueError(offers['notice'] if not offers['items'] else 'Er zijn mogelijke matches op het backupaccount. Kies eerst zelf de juiste titel onder Backupaanbod.')
         if str(selected) not in [item['id'] for item in offers['items']]:raise ValueError('Deze backuptitel is niet meer beschikbaar als passende suggestie.')
         primary,match_kind,reference,episode=self.reference(kind,key)
-        configuration=self.catalog.configuration();matched=self.catalog.detail(match_kind,str(selected))
+        # Match the exact selected series first; playback discovers compatible
+        # alternatives once, after its episode identity has been established.
+        configuration=self.catalog.configuration();matched=self.catalog._detail(match_kind,str(selected))
         score,_=confidence(reference,matched)
         if chosen is None and score<95:raise ValueError('De detailgegevens wijken af. Controleer eerst de suggesties onder Backupaanbod.')
         target=str(selected)

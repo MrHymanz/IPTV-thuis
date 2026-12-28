@@ -511,14 +511,15 @@ class VOD:
             row = self._item(configuration, kind, key)
             if data.get('imdb_id') or data.get('tmdb_id') or data.get('has_backdrop'):
                 base = json.loads(row['data'])
-                base.update({k:data[k] for k in ('imdb_id', 'tmdb_id', 'has_backdrop') if k in data})
-                with self.discovery.lock, self.store.connect() as db:
-                    self.discovery.invalidate(db, configuration[2], kind, [key])
-                    db.execute('UPDATE vod_items SET data=? WHERE signature=? AND kind=? AND id=?', (json.dumps(base), configuration[2], kind, key))
+                enriched = dict(base,**{k:data[k] for k in ('imdb_id', 'tmdb_id', 'has_backdrop') if k in data})
+                if enriched != base:
+                    with self.discovery.lock, self.store.connect() as db:
+                        self.discovery.invalidate(db, configuration[2], kind, [key])
+                        db.execute('UPDATE vod_items SET data=? WHERE signature=? AND kind=? AND id=?', (json.dumps(enriched), configuration[2], kind, key))
             public = self.public(row, bool(self.store.setting('tmdb_key')))
             return dict(data, cover=public['cover'], backdrop=('/api/mobile/vod/cover?kind='+kind+'&id='+key+'&asset=backdrop') if data.get('has_backdrop') else public['backdrop'], notice=notice, signature=configuration[2][:16])
 
-    def detail(self, kind, key):
+    def detail(self, kind, key, for_playback=False):
         data = self._detail(kind, key)
         if kind != 'series':
             return data
@@ -529,6 +530,8 @@ class VOD:
         partial = False
         for item in variants[:8]:
             if item['id'] == str(key):
+                continue
+            if for_playback and language_rank(data['title'],item['title'])>=3:
                 continue
             try:
                 other = self._detail('series', item['id'])
@@ -701,7 +704,7 @@ class VOD:
         if kind == 'movie':
             keys = [v['id'] for v in self.variants('movie', key)]
         elif kind == 'episode':
-            detail = self.detail('series', row['category'])
+            detail = self.detail('series', row['category'], for_playback=True)
             keys = next((e['source_ids'] for e in detail['episodes']
                          if str(key) in e.get('source_ids', [e['id']])), [str(key)])
         else:

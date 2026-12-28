@@ -87,6 +87,17 @@ class BackupMatchTests(unittest.TestCase):
         self.episodes['2']=[]
         with self.assertRaisesRegex(ValueError,'niet eenduidig'):self.matches.playback('episode','202')
 
+    def test_episode_start_does_not_fetch_unselected_foreign_series_details(self):
+        self.series.append(dict(self.series[0],series_id='890',name='FR - The Test Series'))
+        with self.store.connect() as db:db.execute("DELETE FROM vod_meta WHERE signature=? AND kind='series'",(self.configuration[2],))
+        self.matches.catalog._refresh(self.configuration,'series')
+        self.matches._index(self.configuration,'series',complete=True)
+        self.matches.catalog.provider.request.reset_mock()
+        result=self.matches.playback('episode','100')
+        requested=[c.kwargs['series_id'] for c in self.matches.catalog.provider.request.call_args_list if c.args[1]=='get_series_info']
+        self.assertEqual(requested,['901'])
+        self.assertEqual(result['source_id'],'5001')
+
     def test_yearless_or_similar_titles_require_an_explicit_choice(self):
         with self.store.connect() as db:
             data=json.loads(db.execute("SELECT data FROM vod_items WHERE signature=? AND kind='movie' AND id='7'",(self.primary.configuration()[2],)).fetchone()[0])

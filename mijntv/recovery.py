@@ -5,6 +5,7 @@ import math
 
 class SourceRecovery:
     def __init__(self):
+        self.preferred='primary'
         self.failures=OrderedDict()
         self.last_failed_attempt=None
         self.player_retries=OrderedDict()
@@ -36,7 +37,7 @@ class SourceRecovery:
     def available(self, channel, sources, now):
         result=[s for s in sources if self.failures.get((channel,s.get('id')),(0,0))[0]<=now]
         # Equal-health variants retain their configured preference order.
-        return sorted(result,key=lambda s:(s.get('account','primary')!='primary',
+        return sorted(result,key=lambda s:(s.get('account','primary')!=self.preferred,
                                           self.failures.get((channel,s.get('id')),(0,0))[1]))
 
     def next_available(self, channel, sources, now):

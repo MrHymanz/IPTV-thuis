@@ -11,6 +11,19 @@ SOURCE = 'https://provider.test/panel/get.php?username=viewer%26name&password=se
 
 
 class VODTests(unittest.TestCase):
+    def test_cached_identity_metadata_does_not_wait_for_a_background_writer(self):
+        self.movie_info['info']['imdb_id']='tt1234567'
+        self.catalog()
+        self.vod._detail('movie','7')
+        connect=self.store.connect
+        with connect() as writer:
+            writer.execute('BEGIN IMMEDIATE')
+            with patch.object(self.store,'connect',side_effect=lambda timeout=30:connect(timeout=0)), \
+                    patch.object(self.vod.discovery,'invalidate') as invalidate:
+                result=self.vod._detail('movie','7')
+                self.assertEqual(result['imdb_id'],'tt1234567')
+                invalidate.assert_not_called()
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
