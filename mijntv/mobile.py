@@ -235,8 +235,10 @@ class MobilePlayback:
             # keep the same ninety-second seek window and bitrate limits.
             fast_start = kind in ('movie', 'episode')
             segment_seconds = 1 if fast_start else 2
-            output = root/'run-0' if native_vod else root
-            if native_vod:
+            # Track changes also restart legacy HLS VOD. Keep every VOD run
+            # separate from its input manifest and the next run's directory.
+            output = root/'run-0' if fast_start else root
+            if fast_start:
                 output.mkdir(mode=0o700)
             metadata_filter = ("metadata=mode=print:key=lavf.concatdec.duration:enable='eq(n,0)',metadata=mode=print:key=lavf.concat.duration:enable='eq(n,0)'," if native_vod else '')
             command = ['ffmpeg', '-nostdin', '-hide_banner', '-nostats', '-loglevel', 'info' if fast_start or kind in ('live', 'archive') else 'error',

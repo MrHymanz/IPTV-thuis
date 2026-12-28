@@ -206,6 +206,27 @@ class MobileTests(unittest.TestCase):
             self.mobile.asset(player['token'], 'segment000240.ts')
         self.assertEqual(self.process.call_count, count)
 
+    def test_subtitles_on_resumed_legacy_vod_keep_input_and_new_output(self):
+        from mijntv import tracks
+        signature = self.vod_fixture()
+        player = self.mobile.start({'kind':'movie', 'id':'77', 'signature':signature, 'position':40.2})
+        session = self.mobile.sessions[player['token']]
+        root = Path(session['directory'].name)
+        manifest = root/'input.ffconcat'
+        original = manifest.read_bytes()
+        previous = session['output']
+        session.update(tracks_ready=True, tracks={
+            'audio':[{'id':1,'original':True,'default':True}],
+            'subtitles':[{'id':2,'language':'nld','supported':True}]})
+        tracks.configure(self.mobile, session, automatic=True, position=40.2)
+        self.assertTrue(manifest.is_file(), 'Restart removed its provider input manifest')
+        self.assertEqual(manifest.read_bytes(), original)
+        self.assertTrue(session['output'].is_dir())
+        self.assertNotEqual(previous, root)
+        self.assertFalse(previous.exists())
+        self.assertEqual(session['first_segment'], 40)
+        self.assertEqual(self.hub.mobile['owner'], player['token'])
+
     def test_tv_uses_primary_phone_uses_backup_without_touching_tv(self):
         feed=self.tv()
         result=self.play()
@@ -444,6 +465,44 @@ class QuietFiles(SimpleHTTPRequestHandler):
 
 @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'),'FFmpeg needed for real HLS playback')
 class MobileHLSIntegration(unittest.TestCase):
+    def test_resumed_legacy_hls_with_dutch_subtitles_survives_automatic_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/'sub.srt').write_text('1\n00:00:02,000 --> 00:00:05,000\nProefondertiteling\n')
+            subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc2=size=160x90:rate=25',
+                            '-f','lavfi','-i','sine=frequency=440','-i',str(root/'sub.srt'),
+                            '-t','8','-c:v','libx264','-preset','ultrafast','-threads','1',
+                            '-c:a','aac','-c:s','srt','-metadata:s:s:0','language=nld',str(root/'video.mkv')],
+                           capture_output=True,check=True)
+            store=Store(root/'data');hub=StreamHub(store);recordings=Recordings(store,hub);vod=Mock()
+            vod.playback.return_value={'url':str(root/'video.mkv'),
+                'configuration':('fixture',{},'signature'),'title':'Proefvideo','label':'Film','duration':8}
+            mobile=MobilePlayback(store,recordings,hub,vod)
+            try:
+                player=mobile.start({'kind':'episode','id':'7','signature':'signature','position':2.2})
+                deadline=time.monotonic()+15
+                while time.monotonic()<deadline:
+                    state=mobile.status(player['token'])
+                    if state['ready'] or state['state']=='error':break
+                    time.sleep(.1)
+                self.assertTrue(state['ready'],state)
+                self.assertFalse(state['native_vod'])
+                self.assertEqual(state['tracks']['subtitle_id'],2)
+                session=mobile.sessions[player['token']]
+                self.assertEqual(session['seek_generation'],1)
+                self.assertTrue((Path(session['directory'].name)/'input.ffconcat').exists())
+                self.assertIn(b'LANGUAGE="nld"',mobile.asset(player['token'],'index.m3u8')[0])
+                playlist=mobile.asset(player['token'],'video.m3u8')[0].decode()
+                name=next(line for line in playlist.splitlines() if line.endswith('.ts'))
+                segment=mobile.asset(player['token'],name)[0]
+                (root/'segment.ts').write_bytes(segment)
+                result=subprocess.run(['ffprobe','-v','error','-show_entries','stream=codec_name',
+                                       '-of','json',str(root/'segment.ts')],capture_output=True)
+                self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
+                self.assertTrue({'h264','aac'} <= {s['codec_name'] for s in json.loads(result.stdout)['streams']})
+            finally:
+                mobile.close();recordings.close();hub.close()
+
     def test_native_subtitles_and_audio_selection_share_one_seekable_session(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
