@@ -1,0 +1,18 @@
+#!/bin/sh
+# PROVIDE: iptv_youtube_wan
+# REQUIRE: NETWORKING
+# KEYWORD: shutdown
+. /etc/rc.subr
+name="iptv_youtube_wan"
+rcvar="iptv_youtube_wan_enable"
+load_rc_config "$name"
+if [ -r /conf/iptv-youtube-wan.conf ]; then
+    . /conf/iptv-youtube-wan.conf
+fi
+: ${iptv_youtube_wan_enable:="NO"}
+: ${iptv_youtube_wan_listen:="127.0.0.1"}
+: ${iptv_youtube_wan_client:="127.0.0.1"}
+pidfile="/var/run/iptv_youtube_wan.pid"
+command="/usr/sbin/daemon"
+command_args="-f -r -R 5 -P ${pidfile} -u nobody /usr/local/bin/python3 -u /conf/iptv-youtube-wan-proxy.py --listen ${iptv_youtube_wan_listen} --allow-client ${iptv_youtube_wan_client}"
+run_rc_command "$1"

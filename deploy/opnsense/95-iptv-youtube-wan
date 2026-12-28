@@ -1,0 +1,2 @@
+#!/bin/sh
+/usr/sbin/service iptv_youtube_wan onestatus >/dev/null 2>&1 || /usr/sbin/service iptv_youtube_wan start

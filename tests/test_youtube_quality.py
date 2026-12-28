@@ -83,6 +83,13 @@ class CastQualityMenuTests(unittest.TestCase):
         self.assertIn(quality_call,calls)
         self.assertLess(calls.index(quality_call),calls.index(call.play(tv.cast_url)))
 
+    def test_device_local_proxy_is_passed_only_for_youtube(self):
+        tv=self.tv;tv.recordings=None;tv.playing_recording='youtube';tv.playing_catchup=None
+        tv.selected=0;tv.root=Mock();tv.apply_audio_output=Mock();tv.store.setting.return_value='http://192.168.1.1:3129'
+        tv.player.process.poll.return_value=None
+        TV.start_stream(tv,{'url':tv.cast_url})
+        tv.player.play.assert_called_once_with(tv.cast_url,proxy='http://192.168.1.1:3129')
+
     def test_running_playback_does_not_get_paused_after_switch(self):
         tv=self.tv;tv.player.snapshot.return_value={'time-pos':0,'pause':False}
         tv.choose_cast_quality('1080');tv.restore_cast_playback()

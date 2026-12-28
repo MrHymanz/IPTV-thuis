@@ -1204,7 +1204,11 @@ class TV:
                     self.discover.native.verify()
                     self.player.play(url)
             else:
-                self.player.play(url)
+                proxy = self.store.setting('youtube_proxy','') if getattr(self,'playing_cast',False) else ''
+                if isinstance(proxy,str) and proxy:
+                    self.player.play(url,proxy=proxy)
+                else:
+                    self.player.play(url)
             if getattr(self, 'primary_return', None) and not self.playing_recording:
                 current = next((s for s in self.channels[self.selected].get('sources', [])
                                 if s['id'] == self.active_source_id), channel)

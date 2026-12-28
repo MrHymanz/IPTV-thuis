@@ -11,6 +11,7 @@ import time
 import uuid
 
 from .youtube_quality import format_selector
+from .youtube_network import proxy_url
 from .video_health import black_frame
 from .audio import audio_device
 from .spoken import safe_audio, spoken_audio
@@ -236,7 +237,8 @@ class Player:
             if self.monitor_active and self.watchdog_enabled:
                 self.check_picture()
 
-    def play(self, url):
+    def play(self, url, proxy=''):
+        proxy = proxy_url(proxy)
         self.audio_waiting_start = True
         self.audio_choice = None
         self.audio_rejected = False
@@ -254,6 +256,9 @@ class Player:
             headers = [f'{key}: {value}' for key, value in parse_qsl(raw_headers)
                        if '\r' not in key + value and '\n' not in key + value]
         self.command('set_property', 'http-header-fields', headers)
+        # ytdl_hook forwards this option to yt-dlp and its proof provider.
+        # Reset on every load so IPTV, recordings and VOD keep their own route.
+        self.command('set_property', 'options/http-proxy', proxy)
         self.command('loadfile', address, 'replace')
         self.command('set_property', 'pause', False)
 
