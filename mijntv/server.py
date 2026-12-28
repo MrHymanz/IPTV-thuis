@@ -3,6 +3,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -332,7 +333,7 @@ class Handler(BaseHTTPRequestHandler):
                 if result['player'].get('kind') and result['player'].get('id') is not None:
                     try:
                         self.server.library.bind(result['player'], data.get('profile', 'home'))
-                    except (ValueError, OSError):
+                    except Exception:
                         self.server.mobile.stop(result['player']['token'])
                         raise
             elif path == '/api/mobile/library':
@@ -456,5 +457,14 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {'error': 'Ongeldige aanvraag.'})
         except ValueError as error:
             self.reply(400, {'error': str(error)})
-        except Exception:
+        except Exception as error:
+            if path == '/api/mobile/play':
+                locations=[]
+                frame=error.__traceback__
+                while frame:
+                    locations.append(frame.tb_frame.f_code.co_name)
+                    frame=frame.tb_next
+                logging.getLogger('mijntv.stream').error(
+                    'mobile_request_failed error_type=%s sqlite_code=%s location=%s',
+                    type(error).__name__,getattr(error,'sqlite_errorcode',0),'/'.join(locations))
             self.reply(500, {'error': 'De wijziging kon niet worden opgeslagen. Probeer opnieuw.'})

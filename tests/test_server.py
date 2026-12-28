@@ -15,6 +15,19 @@ from mijntv.store import Store
 
 
 class ServerTests(unittest.TestCase):
+    def test_mobile_binding_failure_releases_session_and_logs_no_error_text(self):
+        player={'token':'private-session','kind':'episode','id':'7'}
+        with patch.object(self.server.mobile,'start',return_value=player), \
+             patch.object(self.server.library,'bind',side_effect=RuntimeError('https://provider.test/private-password')), \
+             patch.object(self.server.mobile,'stop') as stop, \
+             self.assertLogs('mijntv.stream',level='ERROR') as logs:
+            status,body=self.request('POST','/api/mobile/play',{'kind':'episode','id':'7'})
+        self.assertEqual(status,500)
+        stop.assert_called_once_with('private-session')
+        self.assertIn('error_type=RuntimeError',' '.join(logs.output))
+        for secret in ['private-session','private-password','https://']:
+            self.assertNotIn(secret,str(logs.output)+body.decode())
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.store = Store(self.directory.name)
