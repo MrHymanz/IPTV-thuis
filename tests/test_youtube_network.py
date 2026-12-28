@@ -1,6 +1,12 @@
 import importlib.util
 from pathlib import Path
 import socket
+import os
+import json
+import shutil
+import subprocess
+import tempfile
+import time
 import threading
 import unittest
 from unittest.mock import Mock,patch,call
@@ -13,6 +19,34 @@ relay=importlib.util.module_from_spec(spec);spec.loader.exec_module(relay)
 
 
 class YouTubeProxyTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('mpv'),'mpv nodig voor de extractor-integratieproef')
+    def test_native_mpv_forwards_the_proxy_to_its_extractor_without_network_requests(self):
+        # A local executable replaces yt-dlp. It only records arguments and
+        # fails; the ytdl:// URI cannot fall back to a native HTTP download.
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);arguments=root/'arguments.json';extractor=root/'extractor'
+            extractor.write_text('#!/usr/bin/env python3\nimport json,os,sys\nfrom pathlib import Path\nPath(os.environ["IPTV_TEST_ARGS"]).write_text(json.dumps(sys.argv[1:]))\nraise SystemExit(1)\n')
+            extractor.chmod(0o700);ipc=root/'mpv.sock'
+            process=subprocess.Popen(['mpv','--no-config','--idle=yes','--vo=null','--ao=null','--terminal=no',
+                                      '--input-ipc-server='+str(ipc),'--script-opts=ytdl_hook-ytdl_path='+str(extractor)],
+                                     env=dict(os.environ,IPTV_TEST_ARGS=str(arguments)),stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            connection=socket.socket(socket.AF_UNIX)
+            try:
+                deadline=time.monotonic()+8
+                while not ipc.exists() and time.monotonic()<deadline:time.sleep(.05)
+                connection.connect(str(ipc))
+                player=Player.__new__(Player);player.process=process;player.connection=connection;player.lock=threading.Lock()
+                player.ended=threading.Event();player.status_lock=threading.Lock();player.status={};player.generation=0;player.watchdog=Mock()
+                player.play('ytdl://https://www.youtube.com/watch?v=abcdefghijk',proxy='http://proxy.test:3129')
+                while not arguments.exists() and time.monotonic()<deadline:time.sleep(.05)
+                self.assertTrue(arguments.exists(),'The local extractor must be invoked')
+                args=json.loads(arguments.read_text())
+                self.assertEqual(args[args.index('--proxy')+1],'http://proxy.test:3129')
+            finally:
+                connection.close();process.terminate()
+                try:process.wait(timeout=3)
+                except subprocess.TimeoutExpired:process.kill();process.wait()
+
     def server(self, clients={'127.0.0.1'}, connector=None):
         server=relay.Server(('127.0.0.1',0),clients,connector or Mock())
         threading.Thread(target=server.serve_forever,daemon=True).start()
@@ -77,5 +111,8 @@ class YouTubeProxyTests(unittest.TestCase):
         calls=player.command.call_args_list
         first=calls.index(call('set_property','options/http-proxy','http://192.168.1.1:3129'))
         reset=calls.index(call('set_property','options/http-proxy',''))
+        extract=calls.index(call('set_property','options/ytdl-raw-options',{'proxy':'http://192.168.1.1:3129'}))
+        self.assertLess(extract,calls.index(call('loadfile','https://www.youtube.com/watch?v=abcdefghijk','replace')))
+        self.assertLess(calls.index(call('set_property','options/ytdl-raw-options',{})),calls.index(call('loadfile','http://127.0.0.1:9000/private-feed','replace')))
         self.assertLess(first,reset)
         self.assertLess(reset,calls.index(call('loadfile','http://127.0.0.1:9000/private-feed','replace')))

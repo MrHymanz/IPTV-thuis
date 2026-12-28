@@ -256,8 +256,10 @@ class Player:
             headers = [f'{key}: {value}' for key, value in parse_qsl(raw_headers)
                        if '\r' not in key + value and '\n' not in key + value]
         self.command('set_property', 'http-header-fields', headers)
-        # ytdl_hook forwards this option to yt-dlp and its proof provider.
-        # Reset on every load so IPTV, recordings and VOD keep their own route.
+        # Older mpv hooks only forward ytdl-raw-options to the extractor.
+        # Both extraction (including its proof provider) and playback need the
+        # same exit. Reset both on every non-YouTube load.
+        self.command('set_property', 'options/ytdl-raw-options', {'proxy':proxy} if proxy else {})
         self.command('set_property', 'options/http-proxy', proxy)
         self.command('loadfile', address, 'replace')
         self.command('set_property', 'pause', False)

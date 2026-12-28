@@ -16,4 +16,6 @@ Selecteer **IPTV thuis** via de castknop van YouTube. Een code aanvragen kan met
 
 Als YouTube de VPN-uitgang weigert, kan uitsluitend de YouTube-speler een lokale WAN-proxy gebruiken. Zie [de OPNsense-inrichting](../../opnsense/README.md). De per-installatie opgeslagen instelling `youtube_proxy` wordt bij een YouTube-load doorgegeven aan mpv, yt-dlp en de bestaande lokale verificatiedienst. Iedere volgende IPTV-, VOD- of opnameload wist de proxy-optie. Zonder instelling verandert de route niet. De castbesturing en ontdekking blijven via de bestaande ontvanger werken.
 
+Bij mpv 0.35 wordt `http-proxy` niet automatisch aan de extractor doorgegeven: de speler zet daarom ook `ytdl-raw-options.proxy`. De integratieproef start de echte mpv-hook met een lokale nep-extractor en controleert de argumenten, zonder externe video of audio op te halen.
+
 De versie en transitive afhankelijkheden staan in `package-lock.json`. `yt-cast-receiver` heeft een MIT-licentie; de gebruikte `@patrickkfkan/peer-dial` is vrij voor niet-commercieel gebruik. Raadpleeg voor commercieel gebruik de [upstream licentievoorwaarden](https://github.com/patrickkfkan/yt-cast-receiver#license). Dit project levert geen algemene Chromecast- of AirPlay-implementatie.
