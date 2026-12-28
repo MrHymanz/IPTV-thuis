@@ -33,8 +33,8 @@ def language_rank(reference, candidate):
         return 2 if wanted else 0
     if offered == 'en':
         return 1
-    if not wanted and offered == 'nl':
-        return 2
+    if offered == 'nl' and wanted in ('','en'):
+        return 2 if not wanted else 1
     return 3  # A different labelled language needs an explicit choice.
 
 

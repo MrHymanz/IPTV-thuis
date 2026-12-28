@@ -28,6 +28,11 @@ test('a second browser failure uses bounded normal source recovery',async()=>{
   await context.recoverPlayer('first');await context.recoverPlayer('second');
   assert.equal(calls.attached,1);assert.equal(calls.restarts,1);
 });
+test('a browser-induced pause does not discard a ready provider stream',async()=>{
+  const {context,calls}=fixture({ready:true,state:'paused',native_vod:true});
+  await context.recoverPlayer('paused after network error');
+  assert.equal(calls.attached,1);assert.equal(calls.restarts,0);
+});
 test('an unavailable backend is not mistaken for a healthy browser session',async()=>{
   const {context,calls}=fixture({ready:false,state:'loading'});
   await context.recoverPlayer('failure');

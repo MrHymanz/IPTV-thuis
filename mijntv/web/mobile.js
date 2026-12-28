@@ -638,7 +638,7 @@ async function recoverPlayer(message, generation=playerGeneration, event='video_
     if(generation!==playerGeneration||handlePlayerState(state))return;
     // A browser/network error does not prove that the provider source failed.
     // Reattach a healthy VOD session once before opening another provider stream.
-    if(state.ready&&state.state==='playing'&&['movie','episode'].includes(player.kind)&&!clientReloaded){
+    if(state.ready&&['playing','paused'].includes(state.state)&&['movie','episode'].includes(player.kind)&&!clientReloaded){
       clientReloaded=true;playerDiagnostic('reload');
       player={...player,...state,initial_position:position()};clearVideo();
       if(attachVideo(generation)!==false)heartbeat=setInterval(()=>checkPlayer(generation),10000);

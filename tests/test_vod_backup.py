@@ -3,11 +3,17 @@ import unittest
 from unittest.mock import patch
 
 from mijntv.vod_backup import BackupMatches, confidence
+from mijntv.discovery import language_rank
 from tests import test_vod as vod_fixture
 from tests import test_mobile as mobile_fixture
 
 
 class BackupMatchTests(unittest.TestCase):
+    def test_dutch_and_english_versions_remain_compatible_in_both_directions(self):
+        self.assertLess(language_rank('EN - Harry Potter','NL - Harry Potter'),3)
+        self.assertLess(language_rank('NL - Harry Potter','EN - Harry Potter'),3)
+        self.assertEqual(language_rank('NL - Harry Potter','4K-FR - Harry Potter'),3)
+
     def setUp(self):
         self.fixture=vod_fixture.VODTests('runTest');self.fixture.setUp();self.addCleanup(self.fixture.doCleanups)
         self.store,self.primary=self.fixture.store,self.fixture.vod
