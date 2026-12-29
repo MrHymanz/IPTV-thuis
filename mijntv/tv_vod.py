@@ -35,9 +35,10 @@ class NativeVOD:
             self.preempted.clear()
             primary = services.vod.playback(item['kind'], item['id'], item['signature'], excluded=excluded)
             failure = None
-            for role in ('primary', 'backup'):
+            direct_backup = primary.get('account_role') == 'backup'
+            for role in (('backup',) if direct_backup else ('primary', 'backup')):
                 playback = primary
-                if role == 'backup':
+                if role == 'backup' and not direct_backup:
                     try:
                         playback = services.mobile.vod_backups.playback(item['kind'], str(item['id']))
                     except ValueError:

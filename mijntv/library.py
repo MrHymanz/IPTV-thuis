@@ -63,13 +63,13 @@ class Library:
         except ValueError:return ''
 
     def resolve(self, kind, key):
-        key=identifier(key) if kind!='recording' else str(key)
+        key=str(key)
         if kind=='recording':
             row=next((row for row in self.recordings.list() if row['id']==key and row['playable']),None)
             if not row:raise ValueError('Deze opname is niet beschikbaar.')
             return 'local','',row
         if kind not in ('movie','series','episode'):raise ValueError('Ongeldig afspeeltype.')
-        configuration=self.vod.configuration()
+        configuration=self.vod.configuration_for(key)
         row=self.vod._item(configuration,kind,key)
         return configuration[2],row['category'] if kind=='episode' else '',row
 
@@ -78,7 +78,7 @@ class Library:
         if kind=='recording':return dict(row,kind=kind)
         item=self.vod.public(row,bool(self.store.setting('tmdb_key')))
         with self.store.connect() as db:
-            cached=db.execute('SELECT data FROM vod_details WHERE signature=? AND kind=? AND id=?',(signature,kind,key)).fetchone()
+            cached=db.execute('SELECT data FROM vod_details WHERE signature=? AND kind=? AND id=?',(signature,kind,self.vod.native_key(key))).fetchone()
         details=json.loads(cached['data']) if cached else {}
         for field in ('year','genre','rating','duration'):
             if details.get(field):item[field]=details[field]
@@ -90,12 +90,14 @@ class Library:
         signature,parent,_=self.resolve('episode',key)
         series=self.canonical('series',parent)
         with self.store.connect() as db:
-            rows=db.execute("SELECT data FROM vod_items WHERE signature=? AND kind='episode' AND category=?",(signature,parent)).fetchall()
+            rows=db.execute("SELECT data FROM vod_items WHERE signature=? AND kind='episode' AND category=?",(signature,self.vod.native_key(parent))).fetchall()
         episodes=sorted((json.loads(row['data']) for row in rows),key=lambda ep:(ep['season'],ep['number'],ep['id']))
-        current=next((index for index,ep in enumerate(episodes) if ep['id']==str(key)),None)
+        current=next((index for index,ep in enumerate(episodes) if ep['id']==self.vod.native_key(key)),None)
         if current is None or current+1>=len(episodes):return None
         episode=episodes[current+1]
-        return {'library':series,'episode':{k:episode[k] for k in ('id','title','season','number','duration')},'signature':signature[:16]}
+        item={k:episode[k] for k in ('id','title','season','number','duration')}
+        item['id']=self.vod.public_key(key,item['id'])
+        return {'library':series,'episode':item,'signature':signature[:16]}
 
     def bind(self, player, profile='home'):
         preferences=self.profile(profile)['preferences']
@@ -137,7 +139,10 @@ class Library:
         with self.store.connect() as db:
             context=db.execute('SELECT * FROM library_context WHERE token=? AND expires>?',(digest,time.time())).fetchone()
             if not context:raise ValueError('Deze kijksessie is verlopen.')
-            if context['signature']!='local' and context['signature']!=self.signature():return {'ignored':True}
+            if context['signature']!='local':
+                try:valid=self.vod.configuration_for(context['id'])[2]
+                except ValueError:return {'ignored':True}
+                if context['signature']!=valid:return {'ignored':True}
             old=db.execute('SELECT * FROM library_progress WHERE profile=? AND signature=? AND kind=? AND id=?',
                            (context['profile'],context['signature'],context['kind'],context['id'])).fetchone()
             if old and (old['started']>context['started'] or (old['started']==context['started'] and old['sequence']>=sequence)):
@@ -170,11 +175,14 @@ class Library:
 
     def snapshot(self, profile='home'):
         current=self.profile(profile);signature=self.signature()
+        try:signatures=[c[2] for c in self.vod.configurations()]
+        except ValueError:signatures=[signature]
+        slots=','.join('?' for _ in signatures)
         with self.store.connect() as db:
-            saved=db.execute('SELECT * FROM library_saved WHERE profile=? AND signature=? AND saved=1 ORDER BY updated DESC LIMIT 300',(profile,signature)).fetchall()
-            progress=db.execute("SELECT * FROM library_progress WHERE profile=? AND signature IN (?, 'local') ORDER BY started DESC,updated DESC LIMIT 3000",(profile,signature)).fetchall()
+            saved=db.execute('SELECT * FROM library_saved WHERE profile=? AND signature IN ('+slots+') AND saved=1 ORDER BY updated DESC LIMIT 300',(profile,*signatures)).fetchall()
+            progress=db.execute("SELECT * FROM library_progress WHERE profile=? AND signature IN ("+slots+", 'local') ORDER BY started DESC,updated DESC LIMIT 3000",(profile,*signatures)).fetchall()
             dismissed={(row['kind'],row['id']):row['started'] for row in db.execute(
-                'SELECT * FROM library_dismissed WHERE profile=? AND signature=?',(profile,signature))}
+                'SELECT * FROM library_dismissed WHERE profile=? AND signature IN ('+slots+')',(profile,*signatures))}
         positions,history,watchlist,seen={},[],[],set()
         for row in saved:
             try:watchlist.append(self.canonical(row['kind'],row['id']))
@@ -182,7 +190,7 @@ class Library:
         for row in progress:
             try:
                 self.resolve(row['kind'],row['id'])
-                key=row['id'] if row['kind']=='recording' else signature[:16]+'-'+row['kind']+'-'+row['id']
+                key=row['id'] if row['kind']=='recording' else row['signature'][:16]+'-'+row['kind']+'-'+row['id']
                 positions[key]={'position':0 if row['completed'] else row['position'],'duration':row['duration'],
                                 'completed':bool(row['completed']),'watched':bool(row['watched'])}
                 if row['kind']=='recording':continue

@@ -127,7 +127,7 @@ class MobilePlayback:
                 previous = self.sessions.get(data.get('session'))
                 if previous and previous.get('id') == str(data.get('id')) and previous.get('kind') == kind:
                     attempted = tuple(previous.get('vod_attempted', ()))
-                    if previous.get('vod_source_id') and previous.get('account_role') == 'primary' and previous.get('vod_source_count', 1) > 1:
+                    if previous.get('vod_source_id') and (previous.get('account_role') == 'primary' or str(previous.get('id','')).startswith('backup:')) and previous.get('vod_source_count', 1) > 1:
                         attempted = (*attempted, previous['vod_source_id'])
         lookup_at=time.monotonic()
         vod = self.vod.playback(kind, data.get('id'), data.get('signature'), excluded=attempted) if kind in ('movie', 'episode') else None
@@ -140,14 +140,16 @@ class MobilePlayback:
             address = str(self.recordings.playback(row['id']))
             local_recording = (row, address, self.duration(address) or max(1, row['end'] - row['start']))
         account = None
-        vod_role='primary';alternate=None
+        vod_role=(vod or {}).get('account_role','primary');alternate=None
         if vod:
             with self.streams.lock:
                 occupied=self.streams.occupied_accounts(include_probes=False)
                 primary_busy=self.streams.account_key('primary') in occupied or not usable(self.store,'primary')
                 backup_busy=self.streams.account_key('backup') in occupied or not usable(self.store,'backup')
             logging.getLogger('mijntv.stream').info('mobile_vod_accounts kind=%s primary_busy=%s backup_busy=%s explicit_backup=%s',kind,primary_busy,backup_busy,data.get('backup_id') is not None)
-            if primary_busy or data.get('backup_id') is not None:
+            if vod_role=='backup':
+                if backup_busy:raise RecordingConflict('Het backupaccount voor deze titel is bezet of niet beschikbaar. De tv en opnames houden voorrang.')
+            elif primary_busy or data.get('backup_id') is not None:
                 if not usable(self.store,'backup'):
                     raise RecordingConflict('Het backupaccount is verlopen of geblokkeerd. Controleer dit in het beheer.')
                 if backup_busy:
@@ -186,7 +188,7 @@ class MobilePlayback:
                     if alternate:self.vod_backups.catalog.check(alternate['configuration'])
                     source, account = self._source({'url': (alternate or vod)['url'], 'account': vod_role})
                 except RecordingConflict:
-                    raise RecordingConflict('Het hoofdaccount voor films en series is bezet of tijdelijk niet beschikbaar. De tv en opnames houden voorrang. Probeer later opnieuw.') from None
+                    raise RecordingConflict('Het kijkaccount voor deze film of serie is bezet of tijdelijk niet beschikbaar. De tv en opnames houden voorrang. Probeer later opnieuw.') from None
                 address = (alternate or vod)['url']
                 title, label, duration = vod['title'], vod['label'], (alternate or vod)['duration']
             else:
@@ -416,7 +418,7 @@ class MobilePlayback:
                 ready = False
             if ready and not s['ready_logged']:
                 s['ready_logged'] = True
-                if s.get('vod_source_id') and s.get('account_role') == 'primary':
+                if s.get('vod_source_id') and (s.get('account_role') == 'primary' or str(s.get('id','')).startswith('backup:')):
                     self.vod.source_result(s['kind'], s['vod_source_id'], True)
                 now = time.monotonic()
                 logging.getLogger('mijntv.stream').info(
@@ -431,7 +433,7 @@ class MobilePlayback:
                         logging.getLogger('mijntv.stream').info(
                             'mobile_failed kind=%s account=%s role_version=2 category=%s exit_code=%s stream_seconds=%.2f',
                             s['kind'], s.get('account_role') or 'none', s['failure'], code, time.monotonic()-s['transcoder_at'])
-                        if s.get('vod_source_id') and s.get('account_role') == 'primary':
+                        if s.get('vod_source_id') and (s.get('account_role') == 'primary' or str(s.get('id','')).startswith('backup:')):
                             self.vod.source_result(s['kind'], s['vod_source_id'], False)
                         self._stop(s, 'error', self.failure_details(s['failure'])[0])
                 elif ready:

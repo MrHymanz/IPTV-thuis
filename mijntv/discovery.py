@@ -123,7 +123,7 @@ class Discovery:
                 db.executemany('INSERT OR REPLACE INTO vod_discovery VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', records)
                 db.commit()  # Publish before another request can enter the index lock.
 
-    def query(self, db, where, args, query, sort, offset, limit, genre='', year='', min_rating='', length='', kind='movie'):
+    def query(self, db, where, args, query, sort, offset, limit, genre='', year='', min_rating='', length='', kind='movie', preferred_signature=''):
         if genre and (not isinstance(genre, str) or len(genre) > 100):
             raise ValueError('Ongeldig genre.')
         if year and not re.fullmatch(r'(?:19|20)\d{2}', str(year)):
@@ -151,19 +151,21 @@ class Discovery:
             elif length == 'medium':filters.append('i.seconds>=? AND i.seconds<=?');extra.extend((short, medium))
             else:filters.append('i.seconds>?');extra.append(medium)
         if sort == 'imdb250':filters.append('imdb_rank(v.data) IS NOT NULL')
-        sql = '''WITH eligible AS (SELECT v.*,i.display_title,i.group_key,i.year AS discovery_year,
+        group_key = "CASE WHEN substr(i.group_key,1,7)='single:' THEN v.signature||':'||i.group_key ELSE i.group_key END"
+        sql = '''WITH eligible AS (SELECT v.*,i.display_title,'''+group_key+''' AS group_key,i.year AS discovery_year,
             i.rating AS discovery_rating,i.seconds AS discovery_seconds,i.preference '''+base
         if filters:sql += ' WHERE '+' AND '.join(filters)
+        priority = 'CASE WHEN signature=? THEN 0 ELSE 1 END,' if preferred_signature else ''
         sql += '''), grouped AS (SELECT *,row_number() OVER (PARTITION BY group_key
-            ORDER BY preference,CASE WHEN cover<>'' THEN 0 ELSE 1 END,id) AS choice,
+            ORDER BY '''+priority+'''preference,CASE WHEN cover<>'' THEN 0 ELSE 1 END,id) AS choice,
             count(*) OVER (PARTITION BY group_key) AS variant_count,
             max(discovery_rating) OVER (PARTITION BY group_key) AS group_rating FROM eligible) '''
         ordering = 'display_title COLLATE NOCASE,id'
         if sort == 'rating':ordering = 'group_rating DESC,'+ordering
         elif sort == 'imdb250':ordering = 'imdb_rank(data),'+ordering
         params = [*args, *extra]
-        count_sql = 'SELECT count(DISTINCT i.group_key) '+base
+        count_sql = 'SELECT count(DISTINCT '+group_key+') '+base
         if filters:count_sql += ' WHERE '+' AND '.join(filters)
         total = db.execute(count_sql, params).fetchone()[0]
-        rows = db.execute(sql+'SELECT * FROM grouped WHERE choice=1 ORDER BY '+ordering+' LIMIT ? OFFSET ?', (*params, limit, offset)).fetchall()
+        rows = db.execute(sql+'SELECT * FROM grouped WHERE choice=1 ORDER BY '+ordering+' LIMIT ? OFFSET ?', (*params, *([preferred_signature] if preferred_signature else []), limit, offset)).fetchall()
         return rows, total, {'genres':genres, 'years':years}

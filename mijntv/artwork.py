@@ -44,7 +44,7 @@ class Artwork:
             raise ValueError('Ongeldig afbeeldingstype.')
         # Validate current provider and category access even on a warm cache hit.
         url = self.vod.cover_url(kind, identifier) if asset == 'poster' else self.vod.backdrop_url(kind, identifier)
-        signature = self.vod.configuration()[2]
+        signature = self.vod.configuration_for(identifier)[2]
         key = hashlib.sha256(json.dumps([signature, kind, identifier, asset, url,
                                         self.store.setting('tmdb_key')]).encode()).hexdigest()
         with self.store.connect() as db:
@@ -237,9 +237,9 @@ class ArtworkWarmer:
             return
         for item in result.get('featured', []):
             for asset in ('backdrop', 'poster'):
-                self.enqueue(signature, kind, item['id'], asset, 0)
+                self.enqueue(self.artwork.vod.configuration_for(item['id'])[2], kind, item['id'], asset, 0)
         for item in result.get('items', []):
-            self.enqueue(signature, kind, item['id'], 'poster', 1)
+            self.enqueue(self.artwork.vod.configuration_for(item['id'])[2], kind, item['id'], 'poster', 1)
 
     def fill(self):
         for signature, kind, identifier, asset, priority in self.artwork.vod.artwork_candidates():
@@ -264,7 +264,7 @@ class ArtworkWarmer:
             delay = 300
             try:
                 signature, kind, identifier, asset = key
-                if self.artwork.vod.configuration()[2] == signature:
+                if self.artwork.vod.configuration_for(identifier)[2] == signature:
                     self.artwork.get(kind, identifier, asset)
                     delay = 6*3600
             except Exception:

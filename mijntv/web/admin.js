@@ -314,21 +314,29 @@ $('backup-remove').onclick = () => {
     mutate('/api/backup-account', {url:''}, 'Backupaccount verwijderd.');
 };
 
-let mobileLibraryBusy=false;
+let mobileLibraryBusy=false,mobileLibraryBackupAvailable=false;
 async function loadMobileLibrary() {
   if(mobileLibraryBusy)return;mobileLibraryBusy=true;$('mobile-library-status').textContent='Categorieën ophalen…';
   try{const result=await api('/api/mobile-library?refresh=1');
+    mobileLibraryBackupAvailable=!!result.backup?.available;
     for(const kind of ['movie','series']){
-      const rows=result.kinds[kind].categories.map(item=>{const label=document.createElement('label');label.className='library-group';label.dataset.name=item.name.toLocaleLowerCase('nl-NL');const input=document.createElement('input');input.type='checkbox';input.value=item.id;input.checked=item.enabled;label.append(input,document.createTextNode(item.name));return label;});$('mobile-library-'+kind).replaceChildren(...rows);
+      const groups=[];
+      for(const [account,name,categories] of [['primary','Hoofdaccount',result.kinds[kind].categories],['backup','Backup',result.backup?.kinds?.[kind]?.categories||[]]]){
+        const group=document.createElement('fieldset'),legend=document.createElement('legend');legend.textContent=name;group.append(legend);const rows=document.createElement('div');rows.className='library-account-rows';group.append(rows);
+        for(const item of categories){const label=document.createElement('label');label.className='library-group';label.dataset.name=(name+' '+item.name).toLocaleLowerCase('nl-NL');const input=document.createElement('input');input.type='checkbox';input.value=item.id;input.dataset.account=account;input.checked=item.enabled;label.append(input,document.createTextNode(item.name));rows.append(label);}
+        if(account==='backup'&&!mobileLibraryBackupAvailable){const note=document.createElement('p');note.textContent=result.backup?.notice||'Geen backupaccount ingesteld.';group.append(note);}
+        groups.push(group);
+      }
+      $('mobile-library-'+kind).replaceChildren(...groups);
     }
-    $('mobile-library-form').hidden=false;$('mobile-library-status').textContent='Selecteer je mobiele aanbod. '+result.imdb_count+' IMDb-titels opgeslagen.';
+    $('mobile-library-form').hidden=false;$('mobile-library-status').textContent='Selecteer het aanbod voor mobiel en Ontdekken op tv. '+result.imdb_count+' IMDb-titels opgeslagen.';
   }catch(error){$('mobile-library-status').textContent=error.message;}finally{mobileLibraryBusy=false;}
 }
 $('mobile-library-load').onclick=loadMobileLibrary;
 $('panel-mobile-library').addEventListener('toggle',()=>{if($('panel-mobile-library').open&&$('mobile-library-form').hidden)loadMobileLibrary();});
 for(const kind of ['movie','series'])$('mobile-library-'+kind+'-search').oninput=()=>{const q=$('mobile-library-'+kind+'-search').value.toLocaleLowerCase('nl-NL');$('mobile-library-'+kind).querySelectorAll('label').forEach(row=>row.hidden=!row.dataset.name.includes(q));};
 document.querySelectorAll('[data-library-select]').forEach(b=>b.onclick=()=>{const [kind,mode]=b.dataset.librarySelect.split(':');$('mobile-library-'+kind).querySelectorAll('input').forEach(input=>input.checked=mode==='all');});
-$('mobile-library-form').onsubmit=async event=>{event.preventDefault();const selection={};for(const kind of ['movie','series'])selection[kind]=[...$('mobile-library-'+kind).querySelectorAll('input:checked')].map(i=>i.value);try{await api('/api/mobile-library',{selection});$('mobile-library-status').textContent='Opgeslagen. De geselecteerde categorieën worden op de achtergrond verzameld.';}catch(error){$('mobile-library-status').textContent=error.message;}};
+$('mobile-library-form').onsubmit=async event=>{event.preventDefault();const selection={};if(mobileLibraryBackupAvailable)selection.backup={};for(const kind of ['movie','series']){const checked=[...$('mobile-library-'+kind).querySelectorAll('input:checked')];selection[kind]=checked.filter(i=>i.dataset.account==='primary').map(i=>i.value);if(mobileLibraryBackupAvailable)selection.backup[kind]=checked.filter(i=>i.dataset.account==='backup').map(i=>i.value);}try{await api('/api/mobile-library',{selection});$('mobile-library-status').textContent='Opgeslagen. De geselecteerde categorieën worden op de achtergrond verzameld.';}catch(error){$('mobile-library-status').textContent=error.message;}};
 $('imdb-import-form').onsubmit=async event=>{event.preventDefault();try{const entries=JSON.parse($('imdb-import').value);const result=await api('/api/mobile-library/imdb',{entries});message(result.count+' IMDb-titels geïmporteerd.');}catch(error){message(error.message,true);}};
 
 async function tmdbStatus(){try{const result=await api('/api/artwork-settings');$('tmdb-status').textContent=result.configured?'TMDB-aanvulling staat aan.'+(result.error?' '+result.error:''):'TMDB-aanvulling staat uit. Providerafbeeldingen blijven beschikbaar.';}catch(error){$('tmdb-status').textContent=error.message;}}

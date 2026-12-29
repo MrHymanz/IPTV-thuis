@@ -20,6 +20,7 @@ class ArtworkTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.store = Store(self.directory.name)
         self.vod = Mock()
+        self.vod.configuration_for.side_effect=lambda key:self.vod.configuration()
         self.item = {'kind': 'movie', 'title': 'NL| A Film (2020) HD', 'year': '2020', 'tmdb_id': '42', 'imdb_id': ''}
         self.vod.artwork_metadata.return_value = (('provider-url', {}, 'provider-signature'), self.item)
         self.logos = Mock()
@@ -165,6 +166,7 @@ class ArtworkWarmingTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.store = Store(self.directory.name)
         self.vod, self.logos = Mock(), Mock()
+        self.vod.configuration_for.side_effect=lambda key:self.vod.configuration()
         self.vod.configuration.return_value = ('provider', {}, 'signature')
         self.vod.cover_url.return_value = 'https://provider.test/broken.jpg'
         self.art = Artwork(self.store, self.vod, self.logos)

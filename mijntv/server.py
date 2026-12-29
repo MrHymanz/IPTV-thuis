@@ -25,6 +25,7 @@ from .recordings import Recordings
 from .streams import StreamHub
 from .mobile import MobilePlayback
 from .vod import VOD
+from .vod_accounts import VODAccounts
 from .thumbnails import RecordingThumbnails
 from .artwork import Artwork, ArtworkWarmer
 from .previews import LivePreviews
@@ -67,7 +68,7 @@ class AdminServer(ThreadingHTTPServer):
         self.streams = StreamHub(store)
         self.previews = LivePreviews(store, self.streams)
         self.recordings = Recordings(store,self.streams)
-        self.vod = VOD(store, self.recordings.catchup)
+        self.vod = VODAccounts(VOD(store, self.recordings.catchup))
         self.artwork = Artwork(store, self.vod, self.logos)
         self.thumbnails = RecordingThumbnails(self.recordings, Path(store.path).parent)
         self.mobile = MobilePlayback(store, self.recordings, self.streams, self.vod)
@@ -420,13 +421,13 @@ class Handler(BaseHTTPRequestHandler):
                 if action not in ('scan','connect','test'):raise ValueError('Onbekende netwerkopdracht.')
                 result.update(self.server.network_control.request(action,**{k:data[k] for k in ('service','password') if k in data}))
             elif path == '/api/vod-sources/block':
-                if data.get('signature')!=self.server.vod.configuration()[2][:16]:raise ValueError('Het provideraccount is gewijzigd. Open de titel opnieuw.')
+                if data.get('signature')!=self.server.vod.configuration_for(data.get('id'))[2][:16]:raise ValueError('Het provideraccount is gewijzigd. Open de titel opnieuw.')
                 self.server.vod.block_source(data.get('kind'),data.get('id'),data.get('blocked'))
             elif path == '/api/vod-sources/probe':
-                if data.get('signature')!=self.server.vod.configuration()[2][:16]:raise ValueError('Het provideraccount is gewijzigd. Open de titel opnieuw.')
+                if data.get('signature')!=self.server.vod.configuration_for(data.get('id'))[2][:16]:raise ValueError('Het provideraccount is gewijzigd. Open de titel opnieuw.')
                 result['job']=self.server.catalog_management.probe(data.get('kind'),data.get('id'))
             elif path == '/api/series-refresh':
-                if data.get('signature')!=self.server.vod.configuration()[2][:16]:raise ValueError('Het provideraccount is gewijzigd. Open de titel opnieuw.')
+                if data.get('signature')!=self.server.vod.configuration_for(data.get('id'))[2][:16]:raise ValueError('Het provideraccount is gewijzigd. Open de titel opnieuw.')
                 result.update(self.server.catalog_management.series_status(data.get('id'),refresh=True,compare=data.get('compare') is True))
             elif path == '/api/system/kodi':
                 result.update(KodiBoot(store).request())

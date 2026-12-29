@@ -18,15 +18,18 @@ class TVCatalogCache:
 
     def scope(self):
         vod = self.services.vod
-        configuration = vod.configuration()
-        signature = configuration[2]
+        configurations = vod.configurations()
+        signature = tuple(c[2] for c in configurations)
         with vod.store.connect() as db:
-            selection = db.execute('SELECT value FROM settings WHERE key=?', ('mobile_vod_selection:'+signature,)).fetchone()
-            stamp = tuple((r['kind'], r['updated']) for r in db.execute(
-                'SELECT kind,updated FROM vod_meta WHERE signature=? ORDER BY kind', (signature,)))
-            details = db.execute('SELECT max(updated) FROM vod_details WHERE signature=?', (signature,)).fetchone()[0]
+            selections=[];stamps=[];details=[]
+            for scope in signature:
+                selection = db.execute('SELECT value FROM settings WHERE key=?', ('mobile_vod_selection:'+scope,)).fetchone()
+                selections.append(selection[0] if selection else '')
+                stamps.append(tuple((r['kind'], r['updated']) for r in db.execute(
+                    'SELECT kind,updated FROM vod_meta WHERE signature=? ORDER BY kind', (scope,))))
+                details.append(db.execute('SELECT max(updated) FROM vod_details WHERE signature=?', (scope,)).fetchone()[0])
             artwork = db.execute("SELECT value FROM settings WHERE key='tmdb_key'").fetchone()
-        return signature, selection[0] if selection else '', bool(artwork and artwork[0]), stamp, details
+        return signature, tuple(selections), bool(artwork and artwork[0]), tuple(stamps), tuple(details)
 
     def chunk(self, scope, kind, category, query, offset, sort, options):
         key = scope, kind, category, query, offset, sort, tuple(sorted(options.items()))

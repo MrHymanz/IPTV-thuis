@@ -108,6 +108,19 @@ class VOD:
             raise ValueError('Films en series zijn beschikbaar met een Xtream-login. Stel deze in bij het beheer van je hoofdaccount.')
         return configuration
 
+    def configuration_for(self, key):
+        identifier(key)
+        return self.configuration()
+
+    def configurations(self):
+        return [self.configuration()]
+
+    @staticmethod
+    def native_key(key):return identifier(key)
+
+    @staticmethod
+    def public_key(reference, key):return str(key)
+
     @staticmethod
     def kind(kind):
         if kind not in ('movie', 'series'):
@@ -163,6 +176,15 @@ class VOD:
                        ('mobile_vod_selection:'+configuration[2], json.dumps(normalized)))
         for kind in ('movie', 'series'):
             self.start_sync(kind)
+
+    def search_rows(self, db, kind, query):
+        config=self.configuration();selected=self.selection(kind)
+        where,args='signature=? AND kind=?',[config[2],kind]
+        if selected is not None:
+            where+=' AND category IN ('+','.join('?' for _ in selected)+')' if selected else ' AND 0'
+            args.extend(selected)
+        self.discovery.ensure(db,config[2],kind,where,args)
+        return self.discovery.query(db,where,args,query,'title',0,12,kind=kind)[0]
 
     def start_sync(self, kind):
         selected = self.selection(kind)

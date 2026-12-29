@@ -30,14 +30,8 @@ class UnifiedSearch:
             try:
                 configuration=self.vod.configuration();signature=configuration[2]
                 for kind in ('movie','series'):
-                    selected=self.vod.selection(kind)
-                    where,args='signature=? AND kind=?',[signature,kind]
-                    if selected is not None:
-                        where+=' AND category IN ('+','.join('?' for _ in selected)+')' if selected else ' AND 0'
-                        args.extend(selected)
-                    self.vod.discovery.ensure(db,signature,kind,where,args)
-                    rows,_,_=self.vod.discovery.query(db,where,args,query,'title',0,12,kind=kind)
-                    groups[kind]=[dict(self.vod.public(r,bool(self.store.setting('tmdb_key'))),display_title=r['display_title'],signature=signature[:16]) for r in rows]
+                    rows=self.vod.search_rows(db,kind,query)
+                    groups[kind]=[dict(self.vod.public(r,bool(self.store.setting('tmdb_key'))),display_title=r['display_title'],signature=r['signature'][:16]) for r in rows]
                 rows=db.execute('''SELECT p.channel_id,p.start,p.end,p.title,s.days FROM catchup_programmes p
                     JOIN catchup_sources s ON s.signature=p.signature AND s.stream_id=p.stream_id
                     WHERE p.signature=? AND p.end<=? AND p.start>=?-s.days*86400 AND s.days>0

@@ -9,3 +9,8 @@
 .audio-card{grid-column:1/-1}.audio-card select{max-width:100%}
 
 #source-quality{max-height:420px;overflow:auto}
+
+.library-groups fieldset{min-width:0;margin:6px 0 14px;padding:8px 10px;border:1px solid var(--line);border-radius:10px}.library-groups legend{padding:0 6px;font-size:12px;font-weight:650;color:var(--muted)}
+@media(max-width:550px){.header-tools{flex-wrap:wrap}}
+
+.library-groups{max-height:none;overflow:visible}.library-account-rows{max-height:240px;overflow:auto}

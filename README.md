@@ -275,6 +275,12 @@ Bij een DNS-fout probeert de app de alternatieve adressen van hetzelfde account.
 
 De adressen horen bij het ingestelde account. Na vervanging van de accountgegevens moet je de alternatieven opnieuw opslaan. Serveradressen van een ander account of van externe media-CDN’s worden niet automatisch herschreven. Het aparte opnameaccount heeft hier geen eigen lijst; opnames die de bestaande kijkverbinding delen gebruiken wel hetzelfde serverherstel. De hostmonitor wordt vanaf deze versie automatisch door de LibreELEC-updater geïnstalleerd en bijgewerkt.
 
+## Film- en serieaanbod van het backupaccount
+
+Bij **Films en series** in het beheer staan de categorieën per account onder **Hoofdaccount** en **Backup**. Backupcategorieën zijn standaard niet vrijgegeven. Vink de gewenste film- en seriegroepen aan en sla op; hun titels verschijnen vervolgens tussen het bestaande aanbod op mobiel en bij Ontdekken op tv. Het opnameaccount blijft afzonderlijk.
+
+De gecombineerde lijst behoudt sorteren, filters, uitgelicht, zoeken, covers, kijklijst, voortgang en volgende aflevering. Gelijke titelidentiteiten worden als één titel gegroepeerd, met voorkeur voor de bestaande hoofdtitel. Intern blijven provider-ID’s en categorieën per account gescheiden. Een backuptitel gebruikt het backupaccount; als dat account door tv of een opname bezet is, krijgt het geen tweede verbinding. De bestaande automatische backupkoppeling voor hoofdtitels blijft ook zonder vrijgegeven backupcategorieën werken.
+
 ## Backupaccount voor live-tv
 
 Open **Backupaccount** in het webbeheer en vul de Xtream-inloggegevens of M3U-URL van een ander kijkaccount in. De backuplijst wordt apart opgeslagen: je oorspronkelijke account, favorieten, namen, volgorde en programmagids blijven behouden. Voor een Xtream-backupaccount haalt de app eerst alleen live-zenders via de API op. De live-backuplijst bevat geen films of series; hun metadata wordt apart op de achtergrond geladen voor de mobiele titelkoppeling. Bij het hoofdaccount gebruikt de app deze API ook als de M3U-download wordt geweigerd of groter is dan 512 MB. Een gewone M3U-upload blijft begrensd tot 512 MB. Het overzicht toont welke favorieten een match hebben en welke nog ontbreken. Nieuwe favorieten worden automatisch met de bewaarde backuplijst vergeleken.

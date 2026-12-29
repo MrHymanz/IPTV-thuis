@@ -422,10 +422,10 @@ function enterVod(kind) {
 }
 async function saveVod(item) {
   const has=vodLocal('saved').some(x=>vodKey(x)===vodKey(item));
-  try{const state=await api('/api/mobile/library',{profile:activeProfile,signature:vodSignature,kind:item.kind,id:item.id,saved:!has});applySharedLibrary(state);toast(has?'Verwijderd uit je kijklijst.':'Toegevoegd aan je kijklijst.');renderVodActions();if(vodFilter==='saved')renderVod();}
+  try{const state=await api('/api/mobile/library',{profile:activeProfile,signature:item.signature||vodSignature,kind:item.kind,id:item.id,saved:!has});applySharedLibrary(state);toast(has?'Verwijderd uit je kijklijst.':'Toegevoegd aan je kijklijst.');renderVodActions();if(vodFilter==='saved')renderVod();}
   catch(error){toast(error.message);}
 }
-function vodLibrary(item) {return {id:item.id,kind:item.kind,title:item.title,cover:item.cover,year:item.year,rating:item.rating,category:item.category||'',display_title:item.display_title,genre:item.genre,duration:item.duration};}
+function vodLibrary(item) {return {id:item.id,kind:item.kind,signature:item.signature,account_role:item.account_role,title:item.title,cover:item.cover,year:item.year,rating:item.rating,category:item.category||'',display_title:item.display_title,genre:item.genre,duration:item.duration};}
 function playVod(item,episode=null,fromStart=false,backup=null) {
   const kind=episode?'episode':'movie', id=episode?episode.id:item.id;
   const data={kind,id,signature:item.signature,library:vodLibrary(item),...(episode?{episode:{id:episode.id,title:episode.title,season:episode.season,number:episode.number}}:{})};
@@ -453,6 +453,7 @@ function renderVodEpisodes() {
 }
 async function loadVodBackups(item=vodSelected,generation=vodDetailGeneration){
   if(!item)return;const offerGeneration=++backupOfferGeneration;
+  if(item.account_role==='backup'){$('vod-backup-notice').textContent='Deze titel wordt via het backupaccount afgespeeld.';$('vod-backup-items').replaceChildren();return;}
   $('vod-backup-notice').textContent='Backupaanbod vergelijken…';$('vod-backup-items').replaceChildren();
   try{
     const result=await api('/api/mobile/vod/alternatives?'+new URLSearchParams({kind:item.kind,id:item.id}));
@@ -480,7 +481,6 @@ async function openVodDetail(item) {
   try {
     const detail=await api('/api/mobile/vod/detail?'+new URLSearchParams({kind:item.kind,id:item.id,category:item.fromSearch?'':(vodState[item.kind]?.category||'')}));if(generation!==vodDetailGeneration||!$('vod-detail').open)return;
     if(detail.signature!==expectedSignature)throw Error('Het provideraccount is gewijzigd. Open het aanbod opnieuw.');
-    vodSignature=detail.signature;
     vodSelected={...detail,display_title:item.display_title||detail.title,category:item.category||''};
     vodVariants=detail.variants||[];$('vod-variant-wrap').hidden=vodVariants.length<2;
     $('vod-variant').replaceChildren(...vodVariants.map(variant=>new Option([variant.title,variant.source_name].filter(Boolean).join(' · '),variant.id)));$('vod-variant').value=detail.id;
@@ -862,9 +862,9 @@ $('global-search-query').oninput=()=>{clearTimeout(globalSearchTimer);++globalSe
 async function loadSeriesAvailability(id,generation=vodDetailGeneration,refresh=false,compare=false){
   const target=$('vod-availability');target.textContent=refresh?'Deze serie vernieuwen…':'Afleveringen controleren…';
   try{
-    const result=refresh?await api('/api/series-refresh',{id,compare,signature:vodSignature}):await api('/api/series-status?id='+encodeURIComponent(id)+'&compare='+(compare?'1':'0'));
+    const result=refresh?await api('/api/series-refresh',{id,compare,signature:vodSelected?.signature||vodSignature}):await api('/api/series-status?id='+encodeURIComponent(id)+'&compare='+(compare?'1':'0'));
     if(generation!==vodDetailGeneration||!$('vod-detail').open)return;
-    if(result.signature!==vodSignature)throw Error('Het provideraccount is gewijzigd. Open de serie opnieuw.');
+    if(result.signature!==(vodSelected?.signature||vodSignature))throw Error('Het provideraccount is gewijzigd. Open de serie opnieuw.');
     target.replaceChildren(element('p','small-muted','Providergegevens bijgewerkt: '+(result.updated?new Date(result.updated*1000).toLocaleString('nl-NL'):'nog onbekend')+' · '+result.versions+' versies'));
     target.append(element('p','small-muted',result.comparison));
     if(result.notice)target.append(element('p','small-muted',result.notice));

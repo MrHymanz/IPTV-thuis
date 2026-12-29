@@ -21,17 +21,18 @@ class CatalogManagement:
 
     def sources(self, kind, key):
         if kind not in ('movie','series'):raise ValueError('Kies een film of serie.')
-        variants=self.vod.variants(kind,key);signature=self.vod.configuration()[2]
+        variants=self.vod.variants(kind,key);signature=self.vod.configuration_for(key)[2]
         items=[]
         with self.store.connect() as db:
             for item in variants:
-                where,args='v.signature=? AND v.kind=? AND v.id=?',[signature,kind,item['id']]
-                if kind=='series':where,args="v.signature=? AND v.kind='episode' AND v.category=?",[signature,item['id']]
+                raw=self.vod.native_key(item['id'])
+                where,args='v.signature=? AND v.kind=? AND v.id=?',[signature,kind,raw]
+                if kind=='series':where,args="v.signature=? AND v.kind='episode' AND v.category=?",[signature,raw]
                 row=db.execute('''SELECT max(o.last_success) AS last_success,max(o.last_failure) AS last_failure,
                     sum(o.failures) AS failures,max(h.failed_until) AS failed_until,sum(h.successes) AS successes
                     FROM vod_items v LEFT JOIN vod_source_observations o USING(signature,kind,id)
                     LEFT JOIN vod_source_health h USING(signature,kind,id) WHERE '''+where,args).fetchone()
-                probe=db.execute('SELECT last_probe,probe_status FROM vod_source_observations WHERE signature=? AND kind=? AND id=?',(signature,kind,item['id'])).fetchone()
+                probe=db.execute('SELECT last_probe,probe_status FROM vod_source_observations WHERE signature=? AND kind=? AND id=?',(signature,kind,raw)).fetchone()
                 blocked=self.vod.source_blocked(kind,item['id'])
                 values={k:row[k] or 0 for k in row.keys()}
                 state='Uitgesloten' if blocked else 'Tijdelijk vermeden' if values['failed_until']>time.time() else 'Afgespeeld' if values['last_success'] or values['successes'] else 'Nog niet bevestigd'
@@ -41,18 +42,20 @@ class CatalogManagement:
 
     def probe(self, kind, key):
         if kind not in ('movie','series'):raise ValueError('Kies een film of serie.')
-        config=self.vod.configuration();self.vod._item(config,kind,str(key))
+        config=self.vod.configuration_for(key);self.vod._item(config,kind,str(key))
+        role='backup' if str(key).startswith('backup:') else 'primary'
         with self.lock:
             if self.job.get('state')=='working':raise ValueError('Er loopt al een brontest.')
             with self.streams.lock:
-                if self.streams.account_key('primary') in self.streams.occupied_accounts():
-                    raise ValueError('Het hoofdaccount is in gebruik. De test wacht niet en onderbreekt niemand.')
+                if self.streams.account_key(role) in self.streams.occupied_accounts():
+                    raise ValueError('Het account is in gebruik. De test wacht niet en onderbreekt niemand.')
             self.job={'state':'working','id':str(key),'message':'Bereikbaarheid testen…'}
             self.pool.submit(self._probe,kind,str(key),config)
         return self.job
 
     def _probe(self, kind, key, configuration):
         feed=None;consumer=None
+        role='backup' if str(key).startswith('backup:') else 'primary'
         try:
             self.vod.check(configuration)
             target_kind,target=kind,key
@@ -65,10 +68,10 @@ class CatalogManagement:
                 sample=' · steekproef S'+str(episodes[0]['season'])+'E'+str(episodes[0]['number'])
             playback=self.vod._playback(target_kind,target,configuration[2][:16])
             with self.streams.lock:
-                if self.streams.account_key('primary') in self.streams.occupied_accounts() or 'primary-check' in self.streams.slots:
+                if self.streams.account_key(role) in self.streams.occupied_accounts() or 'primary-check' in self.streams.slots:
                     raise ValueError('Account inmiddels in gebruik; test overgeslagen.')
                 feed=self.streams.acquire('primary-check',{'id':'vod-check-'+target,'label':'VOD-brontest'},
-                    {'id':target,'url':playback['url'],'account':'primary','diagnostic_probe':True})
+                    {'id':target,'url':playback['url'],'account':role,'diagnostic_probe':True})
                 consumer=feed.subscribe()
             try:chunk=consumer.get(timeout=8)
             except queue.Empty:chunk=None
@@ -77,8 +80,8 @@ class CatalogManagement:
             result=('Bron bereikbaar; data ontvangen' if chunk else 'Geen data ontvangen; test kan ook zijn onderbroken')+sample
             self.vod.check(configuration)
             with self.store.connect() as db:
-                db.execute('INSERT OR IGNORE INTO vod_source_observations(signature,kind,id) VALUES (?,?,?)',(configuration[2],kind,key))
-                db.execute('UPDATE vod_source_observations SET last_probe=?,probe_status=? WHERE signature=? AND kind=? AND id=?',(time.time(),result,configuration[2],kind,key))
+                db.execute('INSERT OR IGNORE INTO vod_source_observations(signature,kind,id) VALUES (?,?,?)',(configuration[2],kind,self.vod.native_key(key)))
+                db.execute('UPDATE vod_source_observations SET last_probe=?,probe_status=? WHERE signature=? AND kind=? AND id=?',(time.time(),result,configuration[2],kind,self.vod.native_key(key)))
             self.job={'state':'done','message':result}
         except Exception as error:
             self.job={'state':'error','message':str(error) if isinstance(error,ValueError) else 'De brontest is mislukt.'}
@@ -90,13 +93,13 @@ class CatalogManagement:
                         self.streams.slots.pop('primary-check',None);self.streams.feeds.pop(feed.token,None)
 
     def series_status(self, key, refresh=False, compare=True):
-        config=self.vod.configuration();self.vod._item(config,'series',str(key))
+        config=self.vod.configuration_for(key);self.vod._item(config,'series',str(key))
         if refresh:
-            ids=[v['id'] for v in self.vod.variants('series',key)]
+            ids=[self.vod.native_key(v['id']) for v in self.vod.variants('series',key)]
             with self.store.connect() as db:
                 db.executemany("UPDATE vod_details SET updated=0 WHERE signature=? AND kind='series' AND id=?",((config[2],i) for i in ids))
         detail=self.vod.detail('series',key)
-        ids=[v['id'] for v in self.vod.variants('series',key)]
+        ids=[self.vod.native_key(v['id']) for v in self.vod.variants('series',key)]
         with self.store.connect() as db:
             updates=[r[0] for i in ids for r in db.execute("SELECT updated FROM vod_details WHERE signature=? AND kind='series' AND id=?",(config[2],i))]
         result={'signature':config[2][:16],'updated':max(updates,default=0),'versions':len(ids),'specials':sum(e['season']==0 for e in detail['episodes']),
