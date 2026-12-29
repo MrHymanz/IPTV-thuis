@@ -159,3 +159,11 @@ class AccountCatalogueTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.vod.save_selection({'movie':['1'],'series':['1'],'backup':{'movie':[],'series':[]}})
         self.assertEqual(self.vod.primary.selection('movie'),['1'])
+
+    def test_backup_only_selection_has_no_misleading_empty_primary_notice(self):
+        self.enable()
+        self.store.set_setting('mobile_vod_selection:'+self.vod.configuration()[2],json.dumps({'movie':[],'series':[]}))
+        page=self.vod.catalog('movie')
+        self.assertTrue(page['items'])
+        self.assertTrue(all(i['id'].startswith('backup:') for i in page['items']))
+        self.assertNotIn('Er zijn nog geen categorieën vrijgegeven',page['notice'])

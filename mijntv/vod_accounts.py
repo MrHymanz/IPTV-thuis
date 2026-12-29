@@ -187,7 +187,7 @@ class VODAccounts:
         return dict(main,items=items,total=total,offset=max(0,int(offset)),categories=categories,
                     featured=[self.public(r,bool(self.store.setting('tmdb_key'))) for r in featured],filter_options=filters,
                     requires_category=False,allowed_categories=self.selection(kind),loading=main['loading'] or backup['loading'],
-                    notice=' '.join(dict.fromkeys(filter(None,[main['notice'],backup['notice']]))))
+                    notice=' '.join(dict.fromkeys(filter(None,[main['notice'] if self.primary.selection(kind)!=[] else '',backup['notice']]))))
 
     def artwork_candidates(self):
         yield from self.primary.artwork_candidates()
