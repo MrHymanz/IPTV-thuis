@@ -151,3 +151,11 @@ class AccountCatalogueTests(unittest.TestCase):
         self.assertIn('7',items);self.assertIn('backup:7',items)
         self.assertEqual(items['7']['variants_count'],1)
         self.assertEqual(items['backup:7']['variants_count'],1)
+
+    def test_identical_account_cannot_overwrite_primary_selection(self):
+        self.store.set_setting('backup_source',self.store.setting('source'))
+        self.store.set_setting('mobile_vod_selection:'+self.vod.configuration()[2],json.dumps({'movie':['1'],'series':['1']}))
+        self.assertFalse(self.vod.settings()['backup']['available'])
+        with self.assertRaises(ValueError):
+            self.vod.save_selection({'movie':['1'],'series':['1'],'backup':{'movie':[],'series':[]}})
+        self.assertEqual(self.vod.primary.selection('movie'),['1'])

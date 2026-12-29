@@ -73,6 +73,8 @@ class VODAccounts:
     def settings(self, refresh=False):
         result = self.primary.settings(refresh)
         try:
+            if self.backup.configuration()[2]==self.primary.configuration()[2]:
+                raise ValueError('Het backupaccount gebruikt dezelfde configuratie als het hoofdaccount; dit aanbod staat al onder Hoofdaccount.')
             result['backup'] = dict(self.backup.settings(refresh), available=True)
         except ValueError as error:
             result['backup'] = {'available':False, 'notice':str(error), 'kinds':{}}
@@ -82,6 +84,8 @@ class VODAccounts:
         if not isinstance(selections, dict) or set(selections)-{'movie','series','backup'}:
             raise ValueError('Ongeldige categorieënselectie.')
         main = {k:selections[k] for k in ('movie','series') if k in selections}
+        if 'backup' in selections and self.backup.configuration()[2]==self.primary.configuration()[2]:
+            raise ValueError('Kies voor Backup een afzonderlijk account; de hoofdselectie blijft behouden.')
         # Validate both accounts before changing either selection.
         for vod, selected in [(self.primary, main), *([(self.backup,selections['backup'])] if 'backup' in selections else [])]:
             if not isinstance(selected,dict) or set(selected)!={'movie','series'}:raise ValueError('Sla films en series afzonderlijk op.')
