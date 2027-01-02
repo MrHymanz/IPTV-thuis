@@ -12,6 +12,7 @@ import uuid
 
 from .youtube_quality import format_selector
 from .youtube_network import proxy_url
+from .youtube_captions import EXTRACTOR_OPTIONS, subtitle_tracks
 from .video_health import black_frame
 from .audio import audio_device
 from .spoken import safe_audio, spoken_audio
@@ -113,6 +114,7 @@ class Player:
                         if (message.get('event') == 'property-change' and message.get('name') == 'track-list'
                                 and not self.audio_waiting_start):
                             self.check_audio(message.get('data'))
+                            self.events.put({'event':'tracks-changed','generation':self.generation})
                         if message.get('event') == 'log-message':
                             text = message.get('text', '').lower()
                             category = 'decoder' if any(word in text for word in ('decode', 'corrupt', 'invalid nal')) else 'network' if any(word in text for word in ('http', 'connection', 'timed out', 'tls')) else 'player'
@@ -168,6 +170,10 @@ class Player:
                 result['video-params']={key:params[key] for key in ('w','h')
                                        if isinstance(params.get(key),int) and not isinstance(params[key],bool) and params[key]>0}
             return result
+
+    def subtitle_tracks(self):
+        with self.status_lock:
+            return subtitle_tracks(self.status.get('track-list'))
 
     def _monitor(self):
         while not self.monitor_stop.wait(2):
@@ -237,7 +243,7 @@ class Player:
             if self.monitor_active and self.watchdog_enabled:
                 self.check_picture()
 
-    def play(self, url, proxy=''):
+    def play(self, url, proxy='', youtube=False):
         proxy = proxy_url(proxy)
         self.audio_waiting_start = True
         self.audio_choice = None
@@ -259,8 +265,16 @@ class Player:
         # Older mpv hooks only forward ytdl-raw-options to the extractor.
         # Both extraction (including its proof provider) and playback need the
         # same exit. Reset both on every non-YouTube load.
-        self.command('set_property', 'options/ytdl-raw-options', {'proxy':proxy} if proxy else {})
+        raw_options={'proxy':proxy} if proxy else {}
+        if youtube:raw_options.update(EXTRACTOR_OPTIONS)
+        self.command('set_property', 'options/ytdl-raw-options', raw_options)
         self.command('set_property', 'options/http-proxy', proxy)
+        # A YouTube caption preference must not hide subtitles on the next
+        # film/recording. YouTube chooses a track after its metadata arrives.
+        if youtube or getattr(self,'youtube_mode',False):
+            self.command('set_property','sid','no' if youtube else 'auto')
+            self.command('set_property','sub-visibility',not youtube)
+        self.youtube_mode=youtube
         self.command('loadfile', address, 'replace')
         self.command('set_property', 'pause', False)
 

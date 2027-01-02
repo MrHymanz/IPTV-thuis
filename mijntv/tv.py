@@ -24,6 +24,7 @@ from .network import local_admin_urls
 from .display import Display
 from .catchup import phase
 from .casting import YouTubeReceiver, number
+from .youtube_captions import subtitle_tracks, preferred_track, language_label
 from .youtube_quality import QUALITIES, quality, format_selector
 
 BG, TILE, WHITE, MUTED, AMBER = '#0c1722', '#1c2c3a', '#f5f7fa', '#b6c7d4', '#ffda83'
@@ -54,6 +55,8 @@ class TV:
         self.playing_catchup = None
         self.playing_cast = False
         self.cast_quality = quality(store.setting('youtube_quality', 'auto'))
+        self.cast_subtitles = store.setting('youtube_subtitles', 'off') == 'on'
+        self.cast_subtitle_state = None
         self.cast_url = None
         self.cast_restore_pause = None
         self.guide_generation = 0
@@ -428,7 +431,7 @@ class TV:
             self.video.place(relx=0, rely=0, relwidth=1, relheight=1)
             self.video.lower()
             self.banner_label.configure(text='YouTube cast · IPTV thuis')
-            self.banner_programme.configure(text='OK: pauze · Links/rechts: spoelen · ↓: videokwaliteit · Terug: cast stoppen')
+            self.banner_programme.configure(text='OK: pauze · Links/rechts: spoelen · ↓: kwaliteit / ondertiteling · Terug: cast stoppen')
             self.show_banner(10)
             self.cast_url = 'https://www.youtube.com/watch?v='+message['video']
             self.cast_restore_pause = None
@@ -468,7 +471,52 @@ class TV:
                   and all(type(params.get(k)) is int and params[k]>0 for k in ('w','h')) else 'beeld wordt bepaald')
         self.show_programme_actions('YouTube · Tijdens het kijken', [
             ('Videokwaliteit · '+actual, self.cast_quality_menu),
+            ('Ondertiteling · '+self.cast_subtitle_label(), self.cast_subtitles_menu),
             ('Cast stoppen', self.go_home)])
+
+    def cast_subtitle_label(self):
+        if not getattr(self,'cast_subtitles',False):return 'Uit'
+        if self.loading:return 'Laden…'
+        return 'Aan' if self.player and subtitle_tracks(self.player.subtitle_tracks()) else 'Niet beschikbaar'
+
+    def cast_subtitles_menu(self):
+        if not self.playing_cast:return
+        enabled=getattr(self,'cast_subtitles',False)
+        track=preferred_track(self.player.subtitle_tracks()) if self.player else None
+        note='Wordt opgehaald…' if self.loading else language_label(track) if track else 'Geen ondertitels beschikbaar bij deze video.'
+        self.show_programme_actions('YouTube · Ondertiteling\n'+note,[
+            ('Uit'+(' ✓' if not enabled else ''),lambda:self.choose_cast_subtitles(False)),
+            ('Aan (automatisch)'+(' ✓' if enabled else ''),lambda:self.choose_cast_subtitles(True)),
+            ('Terug',self.cast_playback_menu)])
+
+    def choose_cast_subtitles(self, enabled):
+        if type(enabled) is not bool or not self.playing_cast or not self.player:return
+        if enabled!=getattr(self,'cast_subtitles',False):
+            self.cast_subtitles=enabled
+            self.save_cast_subtitles(enabled)
+        self.apply_cast_subtitles()
+        self.cast_playback_menu()
+
+    def save_cast_subtitles(self, enabled, remaining=8):
+        if enabled!=getattr(self,'cast_subtitles',False):return
+        try:self.store.set_setting('youtube_subtitles','on' if enabled else 'off',timeout=0)
+        except sqlite3.Error:
+            if remaining:self.root.after(500,lambda:self.save_cast_subtitles(enabled,remaining-1))
+            else:logging.getLogger('mijntv.stream').info('youtube_subtitles_preference_deferred')
+
+    def apply_cast_subtitles(self):
+        if not self.playing_cast or not self.player or self.loading:return
+        enabled=getattr(self,'cast_subtitles',False)
+        track=preferred_track(self.player.subtitle_tracks()) if enabled else None
+        selected=track['id'] if track else 'no'
+        state=(self.player.generation,enabled,selected)
+        if state==getattr(self,'cast_subtitle_state',None):return
+        try:
+            self.player.command('set_property','sid',selected)
+            self.player.command('set_property','sub-visibility',bool(track))
+            self.cast_subtitle_state=state
+        except (RuntimeError,OSError):
+            logging.getLogger('mijntv.stream').info('youtube_subtitles_apply_deferred')
 
     def cast_quality_menu(self):
         if not self.playing_cast:
@@ -1244,7 +1292,9 @@ class TV:
                     self.player.play(url)
             else:
                 proxy = self.store.setting('youtube_proxy','') if getattr(self,'playing_cast',False) else ''
-                if isinstance(proxy,str) and proxy:
+                if getattr(self,'playing_cast',False):
+                    self.player.play(url,proxy=proxy if isinstance(proxy,str) else '',youtube=True)
+                elif isinstance(proxy,str) and proxy:
                     self.player.play(url,proxy=proxy)
                 else:
                     self.player.play(url)
@@ -1820,6 +1870,9 @@ class TV:
                     break
                 elif event['event'] == 'stalled':
                     self.recover_stream(event.get('reason', 'stalled'), event['snapshot'])
+                elif event['event']=='tracks-changed':
+                    if event.get('generation')==self.player.generation:
+                        self.apply_cast_subtitles()
                 elif event['event']=='file-loaded':
                     self.recording_recovery_needed = False
                     self.recovery_pending = None
@@ -1828,6 +1881,7 @@ class TV:
                     self.error.place_forget()
                     if self.playing_cast:
                         self.restore_cast_playback()
+                        self.apply_cast_subtitles()
                         self.banner_label.configure(text='YouTube cast · IPTV thuis')
                     elif getattr(self, 'playing_catchup', None):
                         self.banner_label.configure(text='Terugkijken · '+self.playing_catchup['title'])

@@ -308,8 +308,8 @@ class Store:
             row = db.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()
             return row[0] if row else default
 
-    def set_setting(self, key, value):
-        with self.connect() as db:
+    def set_setting(self, key, value, timeout=30):
+        with self.connect(timeout=timeout) as db:
             db.execute('INSERT OR REPLACE INTO settings VALUES (?,?)', (key, value))
 
     def cleanup_imports(self):
